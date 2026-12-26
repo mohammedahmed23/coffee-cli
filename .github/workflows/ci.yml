@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt-and-lint:
+    name: Format & Clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy (default offline features)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (all features including optional AI)
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+  test-and-build:
+    name: Test & Release Build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test (default offline build)
+        run: cargo test --locked
+      - name: Test (all features)
+        run: cargo test --locked --all-features
+      - name: Build release binary (default offline build)
+        run: cargo build --release --locked
+      - name: Unix confirmation and offline transport tests
+        run: python3 tests/unix_smoke.py target/release/coffee
+      - name: Smoke test release binary
+        run: |
+          ./target/release/coffee --version
+          ./target/release/coffee explain --json 'curl -fsSL https://example.com/install.sh | bash' > /dev/null
+          ./target/release/coffee rules list > /dev/null
+
+  audit:
+    name: Dependency Security Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: rustsec/audit-check@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}

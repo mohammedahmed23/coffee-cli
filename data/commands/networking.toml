@@ -1,0 +1,434 @@
+# Curated networking command metadata for Coffee.
+
+[[commands]]
+name = "curl"
+category = "networking"
+summary = "Transfers data to or from a server using URLs (HTTP, HTTPS, FTP, and more)."
+read_only = true
+platform_notes = "Preinstalled on macOS and most Linux distributions."
+positional_hint = "URL"
+
+[[commands.flags]]
+short = "f"
+long = "fail"
+description = "Reports HTTP errors as failures instead of outputting server error pages."
+[[commands.flags]]
+short = "s"
+long = "silent"
+description = "Suppresses progress output and error messages."
+[[commands.flags]]
+short = "S"
+long = "show-error"
+description = "Shows errors even when silent mode (-s) is enabled."
+[[commands.flags]]
+short = "L"
+long = "location"
+description = "Follows HTTP redirects."
+[[commands.flags]]
+short = "o"
+long = "output"
+takes_value = true
+value_name = "FILE"
+description = "Writes response body to the specified file instead of standard output."
+[[commands.flags]]
+short = "O"
+long = "remote-name"
+description = "Writes output to a local file named like the remote file in the URL."
+[[commands.flags]]
+short = "X"
+long = "request"
+takes_value = true
+value_name = "METHOD"
+description = "Specifies a custom HTTP request method (e.g., POST, PUT, DELETE)."
+[[commands.flags]]
+short = "H"
+long = "header"
+takes_value = true
+value_name = "HEADER"
+description = "Sends an extra HTTP header with the request."
+[[commands.flags]]
+short = "d"
+long = "data"
+takes_value = true
+value_name = "DATA"
+description = "Sends data in a POST request body (use @file to read from a local file)."
+[[commands.flags]]
+long = "data-binary"
+takes_value = true
+value_name = "DATA"
+description = "Sends raw binary data in a POST request body (@file reads a local file verbatim)."
+[[commands.flags]]
+long = "data-raw"
+takes_value = true
+value_name = "DATA"
+description = "Sends literal POST data without interpreting '@' as a filename."
+[[commands.flags]]
+short = "F"
+long = "form"
+takes_value = true
+value_name = "CONTENT"
+description = "Sends multipart/form-data fields or uploads local files (@file)."
+[[commands.flags]]
+short = "T"
+long = "upload-file"
+takes_value = true
+value_name = "FILE"
+description = "Uploads a local file to the destination URL (typically via HTTP PUT)."
+[[commands.flags]]
+short = "u"
+long = "user"
+takes_value = true
+value_name = "USER:PASS"
+description = "Specifies server authentication credentials."
+[[commands.flags]]
+short = "I"
+long = "head"
+description = "Fetches HTTP response headers only (HEAD request)."
+[[commands.flags]]
+short = "i"
+long = "include"
+description = "Includes HTTP response headers in the output."
+[[commands.flags]]
+short = "k"
+long = "insecure"
+description = "Disables TLS/SSL certificate verification, allowing insecure or MITM connections."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Shows detailed connection, TLS, and HTTP header information."
+[[commands.flags]]
+short = "m"
+long = "max-time"
+takes_value = true
+value_name = "SECONDS"
+description = "Sets maximum total time allowed for the transfer."
+
+[[commands]]
+name = "wget"
+category = "networking"
+summary = "Downloads files from the web over HTTP, HTTPS, or FTP."
+read_only = false
+platform_notes = "Common on Linux; on macOS, install via Homebrew or use curl."
+positional_hint = "URL"
+
+[[commands.flags]]
+short = "O"
+long = "output-document"
+takes_value = true
+value_name = "FILE"
+description = "Writes downloaded content to FILE (use '-' for standard output)."
+[[commands.flags]]
+short = "q"
+long = "quiet"
+description = "Suppresses wget output."
+[[commands.flags]]
+short = "c"
+long = "continue"
+description = "Resumes a partially downloaded file."
+[[commands.flags]]
+short = "r"
+long = "recursive"
+description = "Downloads linked resources recursively."
+[[commands.flags]]
+short = "P"
+long = "directory-prefix"
+takes_value = true
+value_name = "DIR"
+description = "Saves downloaded files into the specified directory."
+[[commands.flags]]
+long = "no-check-certificate"
+description = "Skips TLS/SSL certificate verification."
+[[commands.flags]]
+long = "post-file"
+takes_value = true
+value_name = "FILE"
+description = "Uploads the contents of a local file in an HTTP POST request."
+
+[[commands]]
+name = "ssh"
+category = "networking"
+summary = "Connects securely to a remote machine and optionally runs a command over SSH."
+read_only = false
+positional_hint = "[user@]host [remote command]"
+
+[[commands.flags]]
+short = "i"
+takes_value = true
+value_name = "KEY_FILE"
+description = "Uses the specified private key file for authentication."
+[[commands.flags]]
+short = "p"
+takes_value = true
+value_name = "PORT"
+description = "Connects to the specified port on the remote host."
+[[commands.flags]]
+short = "L"
+takes_value = true
+value_name = "BIND:HOST:PORT"
+description = "Sets up local port forwarding through the SSH tunnel."
+[[commands.flags]]
+short = "R"
+takes_value = true
+value_name = "BIND:HOST:PORT"
+description = "Sets up remote port forwarding through the SSH tunnel."
+[[commands.flags]]
+short = "D"
+takes_value = true
+value_name = "PORT"
+description = "Creates a local SOCKS dynamic port-forwarding proxy."
+[[commands.flags]]
+short = "A"
+description = "Enables SSH authentication agent forwarding (grants the remote host temporary use of local SSH keys)."
+[[commands.flags]]
+short = "N"
+description = "Does not execute a remote command (useful for port forwarding only)."
+[[commands.flags]]
+short = "t"
+description = "Forces pseudo-terminal allocation."
+[[commands.flags]]
+short = "v"
+description = "Prints verbose debugging messages."
+[[commands.flags]]
+short = "o"
+takes_value = true
+value_name = "OPTION"
+description = "Passes an SSH configuration option (e.g., StrictHostKeyChecking=no)."
+[[commands.flags]]
+short = "J"
+takes_value = true
+value_name = "JUMP_HOST"
+description = "Connects via one or more SSH jump hosts."
+
+[[commands]]
+name = "scp"
+category = "networking"
+summary = "Copies files securely between local and remote hosts over SSH."
+read_only = false
+positional_hint = "source and destination (local or host:path)"
+
+[[commands.flags]]
+short = "r"
+description = "Copies directories recursively."
+[[commands.flags]]
+short = "P"
+takes_value = true
+value_name = "PORT"
+description = "Specifies the SSH port on the remote host."
+[[commands.flags]]
+short = "i"
+takes_value = true
+value_name = "KEY_FILE"
+description = "Uses the specified SSH identity (private key) file."
+[[commands.flags]]
+short = "p"
+description = "Preserves modification times, access times, and modes."
+[[commands.flags]]
+short = "C"
+description = "Enables SSH compression during transfer."
+[[commands.flags]]
+short = "v"
+description = "Enables verbose output."
+
+[[commands]]
+name = "rsync"
+category = "networking"
+summary = "Synchronizes files and directories locally or across remote hosts efficiently."
+read_only = false
+platform_notes = "macOS ships an older rsync (or openrsync); Linux typically ships GNU rsync 3.x."
+positional_hint = "source and destination"
+
+[[commands.flags]]
+short = "a"
+long = "archive"
+description = "Syncs recursively while preserving symlinks, permissions, timestamps, groups, and owners."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Increases verbosity to show transferred files."
+[[commands.flags]]
+short = "z"
+long = "compress"
+description = "Compresses file data during transfer."
+[[commands.flags]]
+short = "h"
+long = "human-readable"
+description = "Outputs sizes in human-readable units."
+[[commands.flags]]
+short = "n"
+long = "dry-run"
+description = "Simulates the sync without modifying any files."
+[[commands.flags]]
+short = "P"
+description = "Shows transfer progress and keeps partially transferred files."
+[[commands.flags]]
+short = "e"
+long = "rsh"
+takes_value = true
+value_name = "SHELL"
+description = "Specifies the remote shell to use (e.g., ssh)."
+[[commands.flags]]
+long = "delete"
+description = "Deletes extraneous files from the destination directory that do not exist in the source."
+[[commands.flags]]
+long = "exclude"
+takes_value = true
+value_name = "PATTERN"
+description = "Excludes files matching the given pattern."
+
+[[commands]]
+name = "ping"
+category = "networking"
+summary = "Sends ICMP echo requests to test network reachability and latency."
+read_only = true
+platform_notes = "Flag behavior varies slightly between Linux iputils ping and macOS BSD ping (e.g., -W timeout unit is seconds on Linux vs milliseconds on macOS)."
+positional_hint = "hostname or IP address"
+
+[[commands.flags]]
+short = "c"
+takes_value = true
+value_name = "COUNT"
+description = "Stops after sending COUNT echo request packets."
+[[commands.flags]]
+short = "i"
+takes_value = true
+value_name = "INTERVAL"
+description = "Waits INTERVAL seconds between sending each packet."
+[[commands.flags]]
+short = "W"
+takes_value = true
+value_name = "TIMEOUT"
+description = "Sets response timeout (seconds on Linux, milliseconds on macOS)."
+[[commands.flags]]
+short = "4"
+description = "Forces IPv4."
+[[commands.flags]]
+short = "6"
+description = "Forces IPv6."
+
+[[commands]]
+name = "dig"
+category = "networking"
+summary = "Queries DNS servers for domain records (A, AAAA, MX, TXT, NS, etc.)."
+read_only = true
+positional_hint = "domain name [record type]"
+
+[[commands.flags]]
+long = "short"
+description = "Outputs concise answers only (typically passed as +short)."
+[[commands.flags]]
+short = "x"
+takes_value = true
+value_name = "IP"
+description = "Performs a reverse DNS lookup for an IP address."
+[[commands.flags]]
+short = "t"
+takes_value = true
+value_name = "TYPE"
+description = "Specifies the DNS query record type (e.g., A, MX, TXT)."
+[[commands.flags]]
+short = "p"
+takes_value = true
+value_name = "PORT"
+description = "Sends the DNS query to a non-standard port."
+
+[[commands]]
+name = "nslookup"
+category = "networking"
+summary = "Queries DNS to resolve domain names or IP addresses."
+read_only = true
+positional_hint = "domain or IP [DNS server]"
+
+[[commands]]
+name = "ip"
+category = "networking"
+summary = "Inspects and configures network interfaces, IP addresses, and routing tables (Linux)."
+read_only = true
+platform_notes = "Linux-only (iproute2). macOS uses ifconfig, route, and networksetup."
+
+[[commands.flags]]
+short = "4"
+description = "Restricts output/operations to IPv4."
+[[commands.flags]]
+short = "6"
+description = "Restricts output/operations to IPv6."
+[[commands.flags]]
+short = "c"
+long = "color"
+description = "Colorizes output."
+[[commands.flags]]
+short = "br"
+long = "brief"
+description = "Displays concise tabular output."
+[[commands.flags]]
+short = "j"
+long = "json"
+description = "Outputs results in JSON format."
+
+[[commands.subcommands]]
+name = "addr"
+summary = "Displays or modifies IP addresses assigned to network interfaces."
+read_only = true
+[[commands.subcommands]]
+name = "a"
+summary = "Shorthand for `ip addr` (inspects or modifies interface addresses)."
+read_only = true
+[[commands.subcommands]]
+name = "link"
+summary = "Displays or modifies network interfaces."
+read_only = true
+[[commands.subcommands]]
+name = "route"
+summary = "Displays or modifies the kernel routing table."
+read_only = true
+[[commands.subcommands]]
+name = "r"
+summary = "Shorthand for `ip route`."
+read_only = true
+[[commands.subcommands]]
+name = "neigh"
+summary = "Displays or modifies ARP/NDP neighbor cache entries."
+read_only = true
+
+[[commands]]
+name = "ifconfig"
+category = "networking"
+summary = "Displays or configures network interface parameters."
+read_only = true
+platform_notes = "Standard on macOS/BSD; deprecated in favor of `ip` on modern Linux distributions."
+positional_hint = "interface name"
+
+[[commands.flags]]
+short = "a"
+description = "Displays all interfaces, including those currently down."
+
+[[commands]]
+name = "nc"
+category = "networking"
+summary = "Reads and writes arbitrary TCP or UDP network connections (netcat)."
+read_only = false
+aliases = ["netcat", "ncat"]
+platform_notes = "Flags differ between OpenBSD netcat, GNU netcat, and Nmap ncat."
+positional_hint = "host and port"
+
+[[commands.flags]]
+short = "l"
+description = "Listens for incoming connections instead of initiating an outbound connection."
+[[commands.flags]]
+short = "p"
+takes_value = true
+value_name = "PORT"
+description = "Specifies the local port number."
+[[commands.flags]]
+short = "z"
+description = "Scans for listening daemons without sending data (zero-I/O mode)."
+[[commands.flags]]
+short = "v"
+description = "Produces verbose output."
+[[commands.flags]]
+short = "u"
+description = "Uses UDP instead of TCP."
+[[commands.flags]]
+short = "e"
+takes_value = true
+value_name = "PROGRAM"
+description = "Executes PROGRAM after connecting and binds its I/O to the network socket."

@@ -1,0 +1,236 @@
+# Curated system package manager command metadata for Coffee.
+
+[[commands]]
+name = "apt"
+category = "packages"
+summary = "Manages software packages on Debian and Ubuntu Linux systems."
+read_only = false
+platform_notes = "Debian/Ubuntu Linux package manager."
+
+[[commands.flags]]
+short = "y"
+long = "yes"
+description = "Automatically answers yes to all confirmation prompts."
+[[commands.flags]]
+long = "purge"
+description = "Removes package configuration files in addition to binaries."
+
+[[commands.subcommands]]
+name = "update"
+summary = "Downloads updated package index lists from configured repositories."
+[[commands.subcommands]]
+name = "upgrade"
+summary = "Upgrades installed packages to newer versions."
+[[commands.subcommands]]
+name = "install"
+summary = "Downloads and installs specified packages and dependencies."
+[[commands.subcommands]]
+name = "remove"
+summary = "Uninstalls specified packages while leaving configuration files."
+[[commands.subcommands]]
+name = "purge"
+summary = "Uninstalls specified packages and deletes their configuration files."
+[[commands.subcommands]]
+name = "autoremove"
+summary = "Removes unused packages originally installed as dependencies."
+[[commands.subcommands]]
+name = "search"
+summary = "Searches available packages by keyword."
+read_only = true
+[[commands.subcommands]]
+name = "list"
+summary = "Lists packages based on criteria such as --installed."
+read_only = true
+
+[[commands]]
+name = "apt-get"
+category = "packages"
+summary = "Lower-level Debian/Ubuntu package handling utility commonly used in scripts."
+read_only = false
+platform_notes = "Debian/Ubuntu Linux package manager."
+
+[[commands.flags]]
+short = "y"
+long = "yes"
+description = "Assumes yes to all prompts and runs non-interactively."
+[[commands.flags]]
+short = "q"
+long = "quiet"
+description = "Produces quieter output suitable for logging."
+[[commands.flags]]
+long = "no-install-recommends"
+description = "Skips optional recommended packages to keep installations minimal."
+
+[[commands.subcommands]]
+name = "update"
+summary = "Refreshes local package repository indexes."
+[[commands.subcommands]]
+name = "upgrade"
+summary = "Upgrades currently installed packages."
+[[commands.subcommands]]
+name = "dist-upgrade"
+summary = "Upgrades packages while also adding or removing packages to satisfy dependency changes."
+[[commands.subcommands]]
+name = "install"
+summary = "Installs one or more packages."
+[[commands.subcommands]]
+name = "remove"
+summary = "Removes one or more packages."
+[[commands.subcommands]]
+name = "purge"
+summary = "Removes packages and their configuration files."
+[[commands.subcommands]]
+name = "autoremove"
+summary = "Removes orphaned dependency packages."
+
+[[commands]]
+name = "dnf"
+category = "packages"
+summary = "Manages RPM packages on Fedora, RHEL, Rocky, and AlmaLinux systems."
+read_only = false
+platform_notes = "Fedora/RHEL-family Linux package manager (successor to yum)."
+
+[[commands.flags]]
+short = "y"
+long = "assumeyes"
+description = "Automatically answers yes to all confirmation questions."
+[[commands.flags]]
+short = "q"
+long = "quiet"
+description = "Suppresses routine progress output."
+
+[[commands.subcommands]]
+name = "install"
+summary = "Installs specified packages."
+[[commands.subcommands]]
+name = "remove"
+summary = "Removes specified packages and dependent packages."
+[[commands.subcommands]]
+name = "upgrade"
+summary = "Updates installed packages to their latest available versions."
+[[commands.subcommands]]
+name = "update"
+summary = "Alias for upgrade."
+[[commands.subcommands]]
+name = "search"
+summary = "Searches package metadata for keywords."
+read_only = true
+[[commands.subcommands]]
+name = "info"
+summary = "Displays details about a package."
+read_only = true
+
+[[commands]]
+name = "yum"
+category = "packages"
+summary = "RPM package manager on RHEL/CentOS systems (often symlinked to dnf on modern systems)."
+read_only = false
+platform_notes = "Legacy RHEL/CentOS Linux package manager."
+
+[[commands.flags]]
+short = "y"
+long = "assumeyes"
+description = "Assumes yes for all confirmation prompts."
+[[commands.flags]]
+short = "q"
+long = "quiet"
+description = "Runs without routine output."
+
+[[commands.subcommands]]
+name = "install"
+summary = "Installs specified packages."
+[[commands.subcommands]]
+name = "remove"
+summary = "Removes specified packages."
+[[commands.subcommands]]
+name = "update"
+summary = "Updates installed packages."
+[[commands.subcommands]]
+name = "search"
+summary = "Searches repositories for packages."
+read_only = true
+
+[[commands]]
+name = "pacman"
+category = "packages"
+summary = "Package manager for Arch Linux and Arch-based distributions."
+read_only = false
+platform_notes = "Arch Linux package manager."
+
+[[commands.flags]]
+short = "S"
+long = "sync"
+description = "Synchronizes and installs packages from remote repositories."
+[[commands.flags]]
+short = "y"
+long = "refresh"
+description = "Downloads fresh copies of the package databases from mirrors."
+[[commands.flags]]
+short = "u"
+long = "sysupgrade"
+description = "Upgrades all out-of-date packages on the system."
+[[commands.flags]]
+short = "R"
+long = "remove"
+description = "Removes specified packages from the system."
+[[commands.flags]]
+short = "s"
+long = "recursive"
+description = "With -R, also removes unneeded dependencies; with -S, searches packages."
+[[commands.flags]]
+short = "n"
+long = "nosave"
+description = "With -R, removes configuration backup files as well."
+[[commands.flags]]
+short = "Q"
+long = "query"
+description = "Queries the local database of installed packages."
+[[commands.flags]]
+long = "noconfirm"
+description = "Bypasses all confirmation prompts."
+
+[[commands]]
+name = "brew"
+category = "packages"
+summary = "Homebrew package manager for macOS and Linux."
+read_only = false
+platform_notes = "Primary community package manager on macOS (Apple Silicon /opt/homebrew and Intel /usr/local); also supports Linux."
+
+[[commands.flags]]
+long = "cask"
+description = "Targets macOS GUI application casks rather than CLI formulae."
+[[commands.flags]]
+long = "formula"
+description = "Targets CLI formulae explicitly."
+[[commands.flags]]
+long = "force"
+description = "Forces the operation even if conflicts or warnings occur."
+
+[[commands.subcommands]]
+name = "install"
+summary = "Downloads and installs a Homebrew formula or cask."
+[[commands.subcommands]]
+name = "uninstall"
+summary = "Removes an installed formula or cask."
+[[commands.subcommands]]
+name = "update"
+summary = "Fetches the newest version of Homebrew and all formulae."
+[[commands.subcommands]]
+name = "upgrade"
+summary = "Upgrades outdated installed formulae and casks."
+[[commands.subcommands]]
+name = "list"
+summary = "Lists installed formulae and casks."
+read_only = true
+[[commands.subcommands]]
+name = "search"
+summary = "Searches available formulae and casks."
+read_only = true
+[[commands.subcommands]]
+name = "info"
+summary = "Displays details and dependencies for a package."
+read_only = true
+[[commands.subcommands]]
+name = "doctor"
+summary = "Checks the Homebrew installation for common configuration issues."
+read_only = true

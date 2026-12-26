@@ -1,0 +1,684 @@
+# Curated system and shell command metadata for Coffee.
+
+[[commands]]
+name = "ps"
+category = "system"
+summary = "Displays a snapshot of currently running processes."
+read_only = true
+platform_notes = "Supports BSD-style options (aux) and POSIX options (-ef); some formatting flags differ between macOS and Linux procps."
+
+[[commands.flags]]
+short = "e"
+description = "Selects all processes (POSIX syntax)."
+[[commands.flags]]
+short = "A"
+description = "Selects all processes."
+[[commands.flags]]
+short = "f"
+description = "Displays full-format process listing including parent PID and arguments."
+[[commands.flags]]
+short = "a"
+description = "Shows processes for all users attached to terminals (BSD style)."
+[[commands.flags]]
+short = "u"
+description = "Displays user-oriented format with CPU and memory usage (BSD style)."
+[[commands.flags]]
+short = "x"
+description = "Includes processes not attached to a terminal (BSD style)."
+[[commands.flags]]
+short = "p"
+takes_value = true
+value_name = "PID"
+description = "Selects specific process IDs."
+[[commands.flags]]
+short = "o"
+takes_value = true
+value_name = "FORMAT"
+description = "Specifies custom output columns."
+
+[[commands]]
+name = "top"
+category = "system"
+summary = "Displays real-time system resource usage and running processes."
+read_only = true
+platform_notes = "CLI options differ substantially between Linux procps top and macOS BSD top (e.g., macOS uses -l for sample count, Linux uses -b -n)."
+
+[[commands.flags]]
+short = "b"
+description = "Runs in non-interactive batch mode (Linux procps top)."
+[[commands.flags]]
+short = "n"
+takes_value = true
+value_name = "COUNT"
+description = "Limits the number of iterations before exiting (Linux) or processes shown (macOS)."
+[[commands.flags]]
+short = "l"
+takes_value = true
+value_name = "SAMPLES"
+description = "Runs in logging mode for a given number of samples (macOS top)."
+[[commands.flags]]
+short = "u"
+takes_value = true
+value_name = "USER"
+description = "Filters processes by user (Linux top)."
+[[commands.flags]]
+short = "p"
+takes_value = true
+value_name = "PID"
+description = "Monitors specific process IDs."
+
+[[commands]]
+name = "kill"
+category = "system"
+summary = "Sends a signal to processes by PID (defaults to SIGTERM to request termination)."
+read_only = false
+positional_hint = "process ID (PID)"
+
+[[commands.flags]]
+short = "s"
+takes_value = true
+value_name = "SIGNAL"
+description = "Specifies the signal name or number to send."
+[[commands.flags]]
+short = "l"
+description = "Lists available signal names."
+[[commands.flags]]
+short = "9"
+description = "Sends SIGKILL (9), forcefully terminating the process immediately without cleanup."
+
+[[commands]]
+name = "pkill"
+category = "system"
+summary = "Sends signals to running processes matching a name or pattern."
+read_only = false
+positional_hint = "process name pattern"
+
+[[commands.flags]]
+short = "f"
+long = "full"
+description = "Matches against the full command line instead of just the process name."
+[[commands.flags]]
+short = "x"
+long = "exact"
+description = "Matches only processes whose names match the pattern exactly."
+[[commands.flags]]
+short = "i"
+long = "ignore-case"
+description = "Matches process names case-insensitively."
+[[commands.flags]]
+short = "u"
+takes_value = true
+value_name = "USER"
+description = "Targets only processes owned by the specified user."
+[[commands.flags]]
+short = "9"
+description = "Sends SIGKILL (9), forcefully terminating matching processes immediately."
+
+[[commands]]
+name = "df"
+category = "system"
+summary = "Reports filesystem disk space usage."
+read_only = true
+positional_hint = "filesystem or path"
+
+[[commands.flags]]
+short = "h"
+long = "human-readable"
+description = "Prints sizes in powers of 1024 (KB, MB, GB)."
+[[commands.flags]]
+short = "H"
+long = "si"
+description = "Prints sizes in powers of 1000."
+[[commands.flags]]
+short = "T"
+long = "print-type"
+description = "Includes the filesystem type (GNU df; on macOS, -T filters by type)."
+[[commands.flags]]
+short = "i"
+long = "inodes"
+description = "Shows inode usage instead of block usage."
+
+[[commands]]
+name = "du"
+category = "system"
+summary = "Estimates disk space used by files and directories."
+read_only = true
+positional_hint = "directory or file path"
+
+[[commands.flags]]
+short = "s"
+long = "summarize"
+description = "Displays only a total for each specified argument."
+[[commands.flags]]
+short = "h"
+long = "human-readable"
+description = "Prints sizes in human-readable units."
+[[commands.flags]]
+short = "a"
+long = "all"
+description = "Shows counts for all files, not just directories."
+[[commands.flags]]
+short = "d"
+long = "max-depth"
+takes_value = true
+value_name = "DEPTH"
+description = "Reports totals only down to the specified directory depth."
+[[commands.flags]]
+short = "c"
+long = "total"
+description = "Produces a grand total."
+
+[[commands]]
+name = "uname"
+category = "system"
+summary = "Prints operating system and kernel information."
+read_only = true
+
+[[commands.flags]]
+short = "a"
+long = "all"
+description = "Prints all available system information."
+[[commands.flags]]
+short = "s"
+long = "kernel-name"
+description = "Prints the kernel name (e.g., Linux or Darwin)."
+[[commands.flags]]
+short = "r"
+long = "kernel-release"
+description = "Prints the kernel release version."
+[[commands.flags]]
+short = "m"
+long = "machine"
+description = "Prints the machine hardware architecture (e.g., x86_64 or arm64)."
+[[commands.flags]]
+short = "n"
+long = "nodename"
+description = "Prints the network hostname."
+
+[[commands]]
+name = "whoami"
+category = "system"
+summary = "Prints the effective username of the current user."
+read_only = true
+
+[[commands]]
+name = "id"
+category = "system"
+summary = "Prints user and group identities (UID, GID, and group memberships)."
+read_only = true
+
+[[commands.flags]]
+short = "u"
+long = "user"
+description = "Prints only the effective user ID."
+[[commands.flags]]
+short = "g"
+long = "group"
+description = "Prints only the effective group ID."
+[[commands.flags]]
+short = "G"
+long = "groups"
+description = "Prints all group IDs."
+[[commands.flags]]
+short = "n"
+long = "name"
+description = "Prints names instead of numeric IDs."
+
+[[commands]]
+name = "env"
+category = "system"
+summary = "Displays current environment variables or runs a command in a modified environment."
+read_only = true
+
+[[commands.flags]]
+short = "i"
+long = "ignore-environment"
+description = "Starts with an empty environment."
+[[commands.flags]]
+short = "u"
+long = "unset"
+takes_value = true
+value_name = "NAME"
+description = "Removes a variable from the environment."
+[[commands.flags]]
+short = "0"
+long = "null"
+description = "Ends each output line with NUL instead of newline."
+
+[[commands]]
+name = "export"
+category = "system"
+summary = "Shell builtin that marks variables for export to child processes."
+read_only = false
+positional_hint = "NAME=VALUE"
+
+[[commands.flags]]
+short = "p"
+description = "Prints all exported variables."
+[[commands.flags]]
+short = "n"
+description = "Removes the export property from specified variables."
+
+[[commands]]
+name = "sudo"
+category = "system"
+summary = "Executes a command with elevated privileges (typically as the root superuser)."
+read_only = false
+positional_hint = "command to run with elevated privileges"
+
+[[commands.flags]]
+short = "u"
+long = "user"
+takes_value = true
+value_name = "USER"
+description = "Runs the command as the specified user instead of root."
+[[commands.flags]]
+short = "i"
+long = "login"
+description = "Starts an interactive login shell as the target user."
+[[commands.flags]]
+short = "s"
+long = "shell"
+description = "Runs a shell as the target user."
+[[commands.flags]]
+short = "E"
+long = "preserve-env"
+description = "Preserves the current user's environment variables."
+[[commands.flags]]
+short = "k"
+long = "reset-timestamp"
+description = "Invalidates cached sudo credentials."
+[[commands.flags]]
+short = "l"
+long = "list"
+description = "Lists allowed sudo privileges for the current user."
+[[commands.flags]]
+short = "n"
+long = "non-interactive"
+description = "Fails instead of prompting for a password."
+[[commands.flags]]
+short = "H"
+long = "set-home"
+description = "Sets HOME to the target user's home directory."
+
+[[commands]]
+name = "systemctl"
+category = "system"
+summary = "Controls the systemd system and service manager (Linux)."
+read_only = false
+platform_notes = "Linux-only (systemd). macOS uses launchctl instead."
+
+[[commands.flags]]
+long = "user"
+description = "Talks to the user's systemd instance rather than the system-wide manager."
+[[commands.flags]]
+long = "now"
+description = "Also starts or stops the unit immediately when enabling or disabling."
+[[commands.flags]]
+long = "no-pager"
+description = "Does not pipe output into a pager."
+[[commands.flags]]
+long = "all"
+short = "a"
+description = "Shows all loaded units regardless of state."
+
+[[commands.subcommands]]
+name = "status"
+summary = "Shows runtime status and recent logs of a service or unit."
+read_only = true
+[[commands.subcommands]]
+name = "start"
+summary = "Starts one or more units."
+[[commands.subcommands]]
+name = "stop"
+summary = "Stops one or more units."
+[[commands.subcommands]]
+name = "restart"
+summary = "Stops and restarts one or more units."
+[[commands.subcommands]]
+name = "reload"
+summary = "Asks a service to reload its configuration."
+[[commands.subcommands]]
+name = "enable"
+summary = "Configures a unit to start automatically at boot."
+[[commands.subcommands]]
+name = "disable"
+summary = "Prevents a unit from starting automatically at boot."
+[[commands.subcommands]]
+name = "daemon-reload"
+summary = "Reloads systemd unit files from disk."
+[[commands.subcommands]]
+name = "list-units"
+summary = "Lists active systemd units."
+read_only = true
+
+[[commands]]
+name = "journalctl"
+category = "system"
+summary = "Queries and displays logs from the systemd journal (Linux)."
+read_only = true
+platform_notes = "Linux-only (systemd). macOS uses the `log` command instead."
+
+[[commands.flags]]
+short = "u"
+long = "unit"
+takes_value = true
+value_name = "UNIT"
+description = "Shows log entries for the specified systemd unit."
+[[commands.flags]]
+short = "f"
+long = "follow"
+description = "Streams new log entries as they arrive."
+[[commands.flags]]
+short = "n"
+long = "lines"
+takes_value = true
+value_name = "NUM"
+description = "Shows the most recent NUM log lines."
+[[commands.flags]]
+short = "b"
+long = "boot"
+description = "Shows logs from the current boot."
+[[commands.flags]]
+short = "e"
+long = "pager-end"
+description = "Jumps immediately to the end of the journal in the pager."
+[[commands.flags]]
+short = "x"
+long = "catalog"
+description = "Augments log lines with explanatory catalog texts."
+[[commands.flags]]
+short = "p"
+long = "priority"
+takes_value = true
+value_name = "LEVEL"
+description = "Filters logs by syslog priority (e.g., err, warning)."
+[[commands.flags]]
+long = "since"
+takes_value = true
+value_name = "TIME"
+description = "Shows entries not older than the specified date/time."
+[[commands.flags]]
+long = "no-pager"
+description = "Outputs directly without invoking a pager."
+
+# Essential shell interpreters & security-relevant utilities
+
+[[commands]]
+name = "bash"
+category = "system"
+summary = "Executes commands or scripts using the GNU Bourne-Again Shell."
+read_only = false
+positional_hint = "script path"
+
+[[commands.flags]]
+short = "c"
+takes_value = true
+value_name = "COMMAND"
+description = "Reads and executes commands from the provided string."
+[[commands.flags]]
+short = "x"
+description = "Prints each command and its arguments as they execute (trace mode)."
+[[commands.flags]]
+short = "e"
+description = "Exits immediately if any command exits with a non-zero status."
+[[commands.flags]]
+short = "s"
+description = "Reads commands from standard input."
+[[commands.flags]]
+short = "l"
+long = "login"
+description = "Starts as a login shell."
+
+[[commands]]
+name = "sh"
+category = "system"
+summary = "Executes commands or scripts using the POSIX system shell."
+read_only = false
+aliases = ["dash"]
+positional_hint = "script path"
+
+[[commands.flags]]
+short = "c"
+takes_value = true
+value_name = "COMMAND"
+description = "Reads and executes commands from the provided string."
+[[commands.flags]]
+short = "x"
+description = "Prints each command as it executes."
+[[commands.flags]]
+short = "e"
+description = "Exits immediately on error."
+[[commands.flags]]
+short = "s"
+description = "Reads commands from standard input."
+
+[[commands]]
+name = "zsh"
+category = "system"
+summary = "Executes commands or scripts using the Z Shell (default interactive shell on macOS)."
+read_only = false
+positional_hint = "script path"
+
+[[commands.flags]]
+short = "c"
+takes_value = true
+value_name = "COMMAND"
+description = "Executes the provided command string."
+[[commands.flags]]
+short = "s"
+description = "Reads commands from standard input."
+[[commands.flags]]
+short = "x"
+description = "Prints commands as they execute."
+
+[[commands]]
+name = "echo"
+category = "system"
+summary = "Prints text arguments to standard output."
+read_only = true
+
+[[commands.flags]]
+short = "n"
+description = "Omits the trailing newline."
+[[commands.flags]]
+short = "e"
+description = "Enables interpretation of backslash escape sequences."
+
+[[commands]]
+name = "printf"
+category = "system"
+summary = "Formats and prints text according to a format string."
+read_only = true
+
+[[commands]]
+name = "pwd"
+category = "system"
+summary = "Prints the current working directory path."
+read_only = true
+
+[[commands.flags]]
+short = "P"
+description = "Resolves symbolic links to show the physical directory path."
+[[commands.flags]]
+short = "L"
+description = "Displays the logical path including symbolic links."
+
+[[commands]]
+name = "cd"
+category = "system"
+summary = "Shell builtin that changes the current working directory."
+read_only = true
+positional_hint = "directory path"
+
+[[commands]]
+name = "which"
+category = "system"
+summary = "Locates an executable program in the user's PATH."
+read_only = true
+
+[[commands.flags]]
+short = "a"
+description = "Prints all matching executables found in PATH."
+
+[[commands]]
+name = "xargs"
+category = "system"
+summary = "Builds and executes commands from items read on standard input."
+read_only = false
+
+[[commands.flags]]
+short = "0"
+long = "null"
+description = "Treats NUL bytes as item separators (safe for filenames with spaces)."
+[[commands.flags]]
+short = "I"
+takes_value = true
+value_name = "REPLACE"
+description = "Replaces occurrences of REPLACE in the command template with each input item."
+[[commands.flags]]
+short = "n"
+long = "max-args"
+takes_value = true
+value_name = "MAX"
+description = "Uses at most MAX arguments per command invocation."
+[[commands.flags]]
+short = "P"
+long = "max-procs"
+takes_value = true
+value_name = "MAX"
+description = "Runs up to MAX processes in parallel."
+[[commands.flags]]
+short = "r"
+long = "no-run-if-empty"
+description = "Does not run the command if standard input is empty (GNU xargs)."
+
+[[commands]]
+name = "base64"
+category = "system"
+summary = "Encodes or decodes data using Base64."
+read_only = true
+platform_notes = "Linux GNU base64 uses -d/--decode; macOS BSD base64 also accepts -D."
+
+[[commands.flags]]
+short = "d"
+long = "decode"
+description = "Decodes Base64-encoded input back to raw bytes."
+[[commands.flags]]
+short = "D"
+description = "Decodes Base64 input (macOS BSD base64)."
+[[commands.flags]]
+short = "w"
+long = "wrap"
+takes_value = true
+value_name = "COLS"
+description = "Wraps encoded lines after COLS characters (GNU base64)."
+
+[[commands]]
+name = "dd"
+category = "system"
+summary = "Copies and converts raw data blocks between files or block devices."
+read_only = false
+platform_notes = "Block size suffixes differ slightly (e.g., macOS uses lowercase m/k while GNU dd accepts M/K)."
+positional_hint = "operand (if=, of=, bs=, count=)"
+
+[[commands]]
+name = "mkfs"
+category = "system"
+summary = "Creates (formats) a filesystem on a disk partition or block device, erasing existing data."
+read_only = false
+platform_notes = "Linux utility (also invoked as mkfs.ext4, mkfs.xfs, mkfs.vfat, etc.)."
+
+[[commands.flags]]
+short = "t"
+long = "type"
+takes_value = true
+value_name = "TYPE"
+description = "Specifies the filesystem type to create."
+[[commands.flags]]
+short = "F"
+description = "Forces filesystem creation even if the target appears in use."
+
+[[commands]]
+name = "fdisk"
+category = "system"
+summary = "Creates, inspects, or modifies disk partition tables."
+read_only = false
+positional_hint = "block device"
+
+[[commands.flags]]
+short = "l"
+long = "list"
+description = "Lists partition tables without modifying disks."
+
+[[commands]]
+name = "diskutil"
+category = "system"
+summary = "Manages local disks, partitions, and volumes on macOS."
+read_only = false
+platform_notes = "macOS-only disk utility."
+
+[[commands.subcommands]]
+name = "list"
+summary = "Lists attached disks and partitions."
+read_only = true
+[[commands.subcommands]]
+name = "info"
+summary = "Displays detailed information about a disk or volume."
+read_only = true
+[[commands.subcommands]]
+name = "eraseDisk"
+summary = "Erases an entire disk and creates a new filesystem."
+[[commands.subcommands]]
+name = "eraseVolume"
+summary = "Erases a specific volume and reformats it."
+[[commands.subcommands]]
+name = "partitionDisk"
+summary = "Destructively repartitions an entire disk."
+
+[[commands]]
+name = "crontab"
+category = "system"
+summary = "Installs, views, or removes scheduled recurring jobs for cron."
+read_only = false
+
+[[commands.flags]]
+short = "l"
+description = "Lists the current user's scheduled cron jobs."
+[[commands.flags]]
+short = "e"
+description = "Edits the current user's crontab."
+[[commands.flags]]
+short = "r"
+description = "Removes the current user's entire crontab."
+[[commands.flags]]
+short = "u"
+takes_value = true
+value_name = "USER"
+description = "Operates on the specified user's crontab."
+
+[[commands]]
+name = "eval"
+category = "system"
+summary = "Shell builtin that concatenates its arguments and executes the resulting string as shell code."
+read_only = false
+
+[[commands]]
+name = "source"
+category = "system"
+summary = "Shell builtin that reads and executes commands from a file in the current shell environment."
+read_only = false
+aliases = ["."]
+
+[[commands]]
+name = "truncate"
+category = "system"
+summary = "Shrinks or extends the size of a file to a specified size."
+read_only = false
+
+[[commands.flags]]
+short = "s"
+long = "size"
+takes_value = true
+value_name = "SIZE"
+description = "Sets or adjusts the file size (0 clears the entire file)."

@@ -1,0 +1,627 @@
+# Curated development, container, and orchestration command metadata for Coffee.
+
+[[commands]]
+name = "git"
+category = "development"
+summary = "Manages source code history and collaboration in Git repositories."
+read_only = false
+
+[[commands.flags]]
+short = "C"
+takes_value = true
+value_name = "PATH"
+description = "Runs git as if it were started in PATH instead of the current directory."
+[[commands.flags]]
+short = "c"
+takes_value = true
+value_name = "NAME=VALUE"
+description = "Passes a temporary configuration setting to git."
+[[commands.flags]]
+long = "version"
+description = "Prints the git version."
+
+[[commands.subcommands]]
+name = "status"
+summary = "Shows working tree and staging area status without modifying files."
+read_only = true
+[[commands.subcommands.flags]]
+short = "s"
+long = "short"
+description = "Outputs status in concise short format."
+[[commands.subcommands.flags]]
+short = "b"
+long = "branch"
+description = "Includes branch and tracking information."
+
+[[commands.subcommands]]
+name = "log"
+summary = "Displays commit history logs."
+read_only = true
+[[commands.subcommands.flags]]
+long = "oneline"
+description = "Shows each commit on a single condensed line."
+[[commands.subcommands.flags]]
+long = "graph"
+description = "Draws a text-based branch/merge graph."
+[[commands.subcommands.flags]]
+short = "n"
+takes_value = true
+value_name = "NUM"
+description = "Limits the number of commits displayed."
+
+[[commands.subcommands]]
+name = "diff"
+summary = "Shows line-by-line changes between commits, index, and working tree."
+read_only = true
+[[commands.subcommands.flags]]
+long = "staged"
+description = "Shows changes staged for the next commit."
+[[commands.subcommands.flags]]
+long = "cached"
+description = "Shows changes staged in the index."
+[[commands.subcommands.flags]]
+long = "stat"
+description = "Shows a summary diffstat instead of full patches."
+
+[[commands.subcommands]]
+name = "add"
+summary = "Stages file changes for the next commit."
+[[commands.subcommands.flags]]
+short = "A"
+long = "all"
+description = "Stages all new, modified, and deleted files in the repository."
+[[commands.subcommands.flags]]
+short = "p"
+long = "patch"
+description = "Interactively selects hunks to stage."
+
+[[commands.subcommands]]
+name = "commit"
+summary = "Records staged changes to the local repository."
+[[commands.subcommands.flags]]
+short = "m"
+long = "message"
+takes_value = true
+value_name = "MSG"
+description = "Specifies the commit message inline."
+[[commands.subcommands.flags]]
+short = "a"
+long = "all"
+description = "Automatically stages modified and deleted tracked files before committing."
+[[commands.subcommands.flags]]
+long = "amend"
+description = "Rewrites the previous commit instead of creating a new one."
+
+[[commands.subcommands]]
+name = "push"
+summary = "Uploads local commits to a remote repository."
+[[commands.subcommands.flags]]
+short = "f"
+long = "force"
+description = "Overwrites remote branch history, potentially erasing commits pushed by others."
+[[commands.subcommands.flags]]
+long = "force-with-lease"
+description = "Forces a push only if the remote branch matches your expected last-known commit."
+[[commands.subcommands.flags]]
+short = "u"
+long = "set-upstream"
+description = "Links the current local branch to the pushed remote branch."
+[[commands.subcommands.flags]]
+long = "tags"
+description = "Pushes all local tags."
+
+[[commands.subcommands]]
+name = "pull"
+summary = "Fetches from and integrates changes from a remote repository."
+[[commands.subcommands.flags]]
+long = "rebase"
+description = "Rebases local commits on top of the fetched upstream branch."
+
+[[commands.subcommands]]
+name = "fetch"
+summary = "Downloads objects and refs from a remote repository without modifying the working tree."
+read_only = true
+
+[[commands.subcommands]]
+name = "clone"
+summary = "Clones a remote Git repository into a new local directory."
+[[commands.subcommands.flags]]
+long = "depth"
+takes_value = true
+value_name = "N"
+description = "Creates a shallow clone truncated to the latest N commits."
+
+[[commands.subcommands]]
+name = "checkout"
+summary = "Switches branches or restores working tree files (overwriting uncommitted edits to targeted files)."
+[[commands.subcommands.flags]]
+short = "b"
+takes_value = true
+value_name = "BRANCH"
+description = "Creates and switches to a new branch."
+[[commands.subcommands.flags]]
+short = "f"
+long = "force"
+description = "Discards local uncommitted modifications when switching."
+
+[[commands.subcommands]]
+name = "switch"
+summary = "Switches to a specified Git branch."
+[[commands.subcommands.flags]]
+short = "c"
+long = "create"
+takes_value = true
+value_name = "BRANCH"
+description = "Creates and switches to a new branch."
+
+[[commands.subcommands]]
+name = "reset"
+summary = "Resets the current HEAD, staging area, and optionally the working directory."
+[[commands.subcommands.flags]]
+long = "hard"
+description = "Discards ALL uncommitted changes in both the index and working directory permanently."
+[[commands.subcommands.flags]]
+long = "soft"
+description = "Moves HEAD without changing the staging area or working tree."
+[[commands.subcommands.flags]]
+long = "mixed"
+description = "Moves HEAD and resets the staging area while keeping working tree edits."
+
+[[commands.subcommands]]
+name = "clean"
+summary = "Permanently removes untracked files from the working tree."
+[[commands.subcommands.flags]]
+short = "f"
+long = "force"
+description = "Actually performs deletion of untracked files."
+[[commands.subcommands.flags]]
+short = "d"
+description = "Also removes untracked directories."
+[[commands.subcommands.flags]]
+short = "x"
+description = "Also removes files ignored by .gitignore (such as .env or build outputs)."
+[[commands.subcommands.flags]]
+short = "n"
+long = "dry-run"
+description = "Shows which files would be removed without deleting them."
+
+[[commands.subcommands]]
+name = "branch"
+summary = "Lists, creates, or deletes branches."
+[[commands.subcommands.flags]]
+short = "a"
+long = "all"
+description = "Lists both local and remote-tracking branches."
+[[commands.subcommands.flags]]
+short = "d"
+long = "delete"
+description = "Deletes a merged branch."
+[[commands.subcommands.flags]]
+short = "D"
+description = "Force-deletes a branch even if it contains unmerged commits."
+
+[[commands.subcommands]]
+name = "rebase"
+summary = "Reapplies commits on top of another base commit (rewrites commit history)."
+[[commands.subcommands.flags]]
+short = "i"
+long = "interactive"
+description = "Opens an interactive list of commits to edit, squash, or reorder."
+
+[[commands.subcommands]]
+name = "stash"
+summary = "Temporarily saves or restores dirty working tree modifications."
+
+[[commands]]
+name = "cargo"
+category = "development"
+summary = "Rust's package manager and build system."
+read_only = false
+
+[[commands.flags]]
+long = "release"
+description = "Builds or runs artifacts with release optimizations enabled."
+[[commands.flags]]
+long = "all-features"
+description = "Activates all available crate features."
+[[commands.flags]]
+long = "locked"
+description = "Requires Cargo.lock to remain up to date without modifying it."
+[[commands.flags]]
+long = "offline"
+description = "Runs without accessing the network."
+[[commands.flags]]
+short = "p"
+long = "package"
+takes_value = true
+value_name = "SPEC"
+description = "Targets a specific workspace package."
+[[commands.flags]]
+short = "q"
+long = "quiet"
+description = "Reduces cargo status output."
+
+[[commands.subcommands]]
+name = "build"
+summary = "Compiles the current Rust package and its dependencies."
+[[commands.subcommands]]
+name = "test"
+summary = "Compiles and executes unit and integration tests."
+[[commands.subcommands]]
+name = "run"
+summary = "Compiles and executes the project's binary."
+[[commands.subcommands]]
+name = "check"
+summary = "Type-checks the package without producing final binaries."
+read_only = true
+[[commands.subcommands]]
+name = "clippy"
+summary = "Runs the Clippy linter to catch common Rust mistakes and style issues."
+read_only = true
+[[commands.subcommands]]
+name = "fmt"
+summary = "Formats Rust source code using rustfmt."
+[[commands.subcommands]]
+name = "install"
+summary = "Compiles and installs a Rust binary crate."
+[[commands.subcommands]]
+name = "clean"
+summary = "Removes generated build artifacts from the target directory."
+[[commands.subcommands]]
+name = "publish"
+summary = "Uploads the crate package to crates.io (or a configured registry)."
+
+[[commands]]
+name = "rustc"
+category = "development"
+summary = "Invokes the Rust compiler directly."
+read_only = false
+
+[[commands.flags]]
+short = "V"
+long = "version"
+description = "Prints the compiler version."
+[[commands.flags]]
+short = "O"
+description = "Enables compiler optimizations."
+[[commands.flags]]
+short = "o"
+takes_value = true
+value_name = "FILENAME"
+description = "Writes the compiled output to FILENAME."
+[[commands.flags]]
+long = "edition"
+takes_value = true
+value_name = "YEAR"
+description = "Specifies the Rust language edition."
+
+[[commands]]
+name = "python"
+category = "development"
+summary = "Runs Python scripts, modules, or inline code."
+read_only = false
+platform_notes = "On modern macOS and many Linux distros, `python3` is preferred; `python` may not exist or may point to Python 3."
+
+[[commands.flags]]
+short = "c"
+takes_value = true
+value_name = "CODE"
+description = "Executes Python code passed directly as a string argument."
+[[commands.flags]]
+short = "m"
+takes_value = true
+value_name = "MODULE"
+description = "Runs a library module as a script (e.g., python -m venv or python -m http.server)."
+[[commands.flags]]
+short = "V"
+long = "version"
+description = "Prints the Python interpreter version."
+[[commands.flags]]
+short = "u"
+description = "Forces stdout and stderr streams to be unbuffered."
+
+[[commands]]
+name = "python3"
+category = "development"
+summary = "Runs Python 3 scripts, modules, or inline code."
+read_only = false
+
+[[commands.flags]]
+short = "c"
+takes_value = true
+value_name = "CODE"
+description = "Executes Python 3 code passed directly as a string argument."
+[[commands.flags]]
+short = "m"
+takes_value = true
+value_name = "MODULE"
+description = "Runs a Python 3 module as a script."
+[[commands.flags]]
+short = "V"
+long = "version"
+description = "Prints the Python 3 version."
+[[commands.flags]]
+short = "u"
+description = "Runs with unbuffered stdout and stderr."
+
+[[commands]]
+name = "pip"
+category = "development"
+summary = "Installs and manages Python packages from PyPI or other sources."
+read_only = false
+aliases = ["pip3"]
+
+[[commands.flags]]
+short = "r"
+long = "requirement"
+takes_value = true
+value_name = "FILE"
+description = "Installs packages listed in the specified requirements file."
+[[commands.flags]]
+short = "U"
+long = "upgrade"
+description = "Upgrades specified packages to the newest available version."
+[[commands.flags]]
+long = "user"
+description = "Installs packages to the user site directory."
+[[commands.flags]]
+long = "break-system-packages"
+description = "Overrides PEP 668 protection and modifies the OS-managed Python environment."
+
+[[commands.subcommands]]
+name = "install"
+summary = "Downloads and installs Python packages (may execute setup scripts)."
+[[commands.subcommands]]
+name = "uninstall"
+summary = "Removes installed Python packages."
+[[commands.subcommands]]
+name = "list"
+summary = "Lists installed Python packages."
+read_only = true
+[[commands.subcommands]]
+name = "freeze"
+summary = "Outputs installed packages in requirements format."
+read_only = true
+
+[[commands]]
+name = "npm"
+category = "development"
+summary = "Node.js package manager for installing dependencies and running project scripts."
+read_only = false
+
+[[commands.flags]]
+short = "g"
+long = "global"
+description = "Installs or operates on packages globally on the system."
+[[commands.flags]]
+short = "D"
+long = "save-dev"
+description = "Records installed packages under devDependencies."
+[[commands.flags]]
+long = "ignore-scripts"
+description = "Prevents package lifecycle scripts (preinstall/postinstall) from running."
+
+[[commands.subcommands]]
+name = "install"
+summary = "Installs Node.js packages and runs package lifecycle scripts unless --ignore-scripts is set."
+[[commands.subcommands]]
+name = "ci"
+summary = "Performs a clean, reproducible dependency install from package-lock.json."
+[[commands.subcommands]]
+name = "run"
+summary = "Executes a script defined in package.json."
+[[commands.subcommands]]
+name = "test"
+summary = "Runs the package's test script."
+[[commands.subcommands]]
+name = "audit"
+summary = "Checks installed dependencies for known security vulnerabilities."
+read_only = true
+[[commands.subcommands]]
+name = "publish"
+summary = "Publishes the package to the npm registry."
+
+[[commands]]
+name = "node"
+category = "development"
+summary = "Executes JavaScript files or expressions using the Node.js runtime."
+read_only = false
+
+[[commands.flags]]
+short = "e"
+long = "eval"
+takes_value = true
+value_name = "CODE"
+description = "Evaluates JavaScript code provided as a string."
+[[commands.flags]]
+short = "v"
+long = "version"
+description = "Prints the Node.js version."
+[[commands.flags]]
+short = "p"
+long = "print"
+takes_value = true
+value_name = "CODE"
+description = "Evaluates JavaScript and prints the result."
+
+[[commands]]
+name = "docker"
+category = "development"
+summary = "Builds, runs, and manages Linux containers and images."
+read_only = false
+aliases = ["docker-compose"]
+
+[[commands.flags]]
+short = "d"
+long = "detach"
+description = "Runs containers in the background."
+[[commands.flags]]
+short = "i"
+long = "interactive"
+description = "Keeps STDIN open even if not attached."
+[[commands.flags]]
+short = "t"
+long = "tty"
+description = "Allocates a pseudo-TTY."
+[[commands.flags]]
+short = "p"
+long = "publish"
+takes_value = true
+value_name = "HOST:CONTAINER"
+description = "Publishes a container port to the host."
+[[commands.flags]]
+short = "v"
+long = "volume"
+takes_value = true
+value_name = "SRC:DST"
+description = "Bind-mounts a host path or volume into the container."
+[[commands.flags]]
+short = "e"
+long = "env"
+takes_value = true
+value_name = "KEY=VAL"
+description = "Sets an environment variable inside the container."
+[[commands.flags]]
+long = "rm"
+description = "Automatically removes the container when it exits."
+[[commands.flags]]
+long = "name"
+takes_value = true
+value_name = "NAME"
+description = "Assigns a name to the container."
+[[commands.flags]]
+long = "privileged"
+description = "Grants the container near-full host kernel capabilities and device access (breaks normal container isolation)."
+[[commands.flags]]
+long = "network"
+takes_value = true
+value_name = "MODE"
+description = "Connects the container to a network (e.g., host shares the host network stack)."
+[[commands.flags]]
+long = "net"
+takes_value = true
+value_name = "MODE"
+description = "Alias for --network."
+[[commands.flags]]
+long = "pid"
+takes_value = true
+value_name = "MODE"
+description = "Sets the PID namespace (host exposes all host processes to the container)."
+[[commands.flags]]
+long = "cap-add"
+takes_value = true
+value_name = "CAP"
+description = "Adds Linux kernel capabilities to the container."
+[[commands.flags]]
+short = "f"
+long = "force"
+description = "Forces removal or action without confirmation."
+[[commands.flags]]
+short = "a"
+long = "all"
+description = "Includes all containers or unused images."
+[[commands.flags]]
+long = "volumes"
+description = "Also removes anonymous or named volumes."
+
+[[commands.subcommands]]
+name = "compose"
+summary = "Defines and runs multi-container Docker applications from compose.yaml / docker-compose.yml."
+[[commands.subcommands]]
+name = "run"
+summary = "Creates and starts a new container from an image."
+[[commands.subcommands]]
+name = "exec"
+summary = "Runs a command inside an already-running container."
+[[commands.subcommands]]
+name = "ps"
+summary = "Lists running containers."
+read_only = true
+[[commands.subcommands]]
+name = "images"
+summary = "Lists local container images."
+read_only = true
+[[commands.subcommands]]
+name = "build"
+summary = "Builds a container image from a Dockerfile."
+[[commands.subcommands]]
+name = "pull"
+summary = "Downloads an image from a container registry."
+[[commands.subcommands]]
+name = "logs"
+summary = "Fetches logs from a container."
+read_only = true
+[[commands.subcommands]]
+name = "rm"
+summary = "Removes one or more containers."
+[[commands.subcommands]]
+name = "rmi"
+summary = "Removes one or more images."
+[[commands.subcommands]]
+name = "system"
+summary = "Manages Docker daemon resources (such as disk usage and pruning)."
+
+[[commands]]
+name = "kubectl"
+category = "development"
+summary = "Controls Kubernetes clusters and cluster resources."
+read_only = false
+
+[[commands.flags]]
+short = "n"
+long = "namespace"
+takes_value = true
+value_name = "NS"
+description = "Targets a specific Kubernetes namespace."
+[[commands.flags]]
+short = "A"
+long = "all-namespaces"
+description = "Applies the query across all namespaces in the cluster."
+[[commands.flags]]
+short = "f"
+long = "filename"
+takes_value = true
+value_name = "FILE"
+description = "Specifies a manifest file or directory to apply or delete."
+[[commands.flags]]
+short = "o"
+long = "output"
+takes_value = true
+value_name = "FORMAT"
+description = "Sets the output format (e.g., yaml, json, wide)."
+[[commands.flags]]
+long = "context"
+takes_value = true
+value_name = "CTX"
+description = "Overrides the kubeconfig cluster context."
+[[commands.flags]]
+long = "all"
+description = "Selects all resources of the specified type in the namespace."
+[[commands.flags]]
+long = "force"
+description = "Forces immediate resource deletion or replacement."
+
+[[commands.subcommands]]
+name = "get"
+summary = "Displays one or more Kubernetes resources."
+read_only = true
+[[commands.subcommands]]
+name = "describe"
+summary = "Shows detailed state and events for a Kubernetes resource."
+read_only = true
+[[commands.subcommands]]
+name = "logs"
+summary = "Prints logs for a container in a pod."
+read_only = true
+[[commands.subcommands]]
+name = "apply"
+summary = "Creates or updates cluster resources from configuration manifests."
+[[commands.subcommands]]
+name = "delete"
+summary = "Deletes resources from the Kubernetes cluster."
+[[commands.subcommands]]
+name = "exec"
+summary = "Executes a command inside a container in a pod."
+[[commands.subcommands]]
+name = "config"
+summary = "Views or modifies kubeconfig settings and active cluster contexts."

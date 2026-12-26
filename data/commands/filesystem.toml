@@ -1,0 +1,692 @@
+# Curated filesystem command metadata for Coffee.
+# Contributors: add flags or commands following the [[commands]] schema.
+
+[[commands]]
+name = "ls"
+category = "filesystem"
+summary = "Lists files and directories."
+read_only = true
+platform_notes = "macOS uses BSD ls while Linux typically uses GNU coreutils ls; long options like --color differ (macOS uses -G)."
+positional_hint = "path"
+
+[[commands.flags]]
+short = "l"
+description = "Uses a long listing format showing permissions, owner, size, and modification time."
+[[commands.flags]]
+short = "a"
+long = "all"
+description = "Includes hidden entries whose names start with a dot (.)."
+[[commands.flags]]
+short = "A"
+long = "almost-all"
+description = "Includes hidden entries except . and .."
+[[commands.flags]]
+short = "h"
+long = "human-readable"
+description = "Prints file sizes in human-readable units (e.g., KB, MB, GB)."
+[[commands.flags]]
+short = "R"
+long = "recursive"
+description = "Lists subdirectories recursively."
+[[commands.flags]]
+short = "t"
+description = "Sorts entries by modification time, newest first."
+[[commands.flags]]
+short = "r"
+long = "reverse"
+description = "Reverses the sort order."
+[[commands.flags]]
+short = "S"
+description = "Sorts entries by file size, largest first."
+[[commands.flags]]
+short = "d"
+long = "directory"
+description = "Lists directory entries themselves instead of their contents."
+[[commands.flags]]
+short = "1"
+description = "Lists one entry per line."
+[[commands.flags]]
+short = "F"
+long = "classify"
+description = "Appends type indicators (such as / for directories) to entries."
+[[commands.flags]]
+short = "G"
+description = "Enables colorized output on macOS/BSD ls (or hides group names on GNU ls)."
+platform_notes = "Meaning differs between BSD/macOS ls (color) and GNU ls (no group)."
+[[commands.flags]]
+long = "color"
+description = "Controls colorized output (GNU ls)."
+platform_notes = "GNU/Linux option; macOS BSD ls uses -G instead."
+
+[[commands]]
+name = "cp"
+category = "filesystem"
+summary = "Copies files and directories."
+read_only = false
+platform_notes = "GNU cp supports long flags such as --archive; macOS BSD cp primarily uses short flags."
+positional_hint = "source and destination path"
+
+[[commands.flags]]
+short = "r"
+long = "recursive"
+description = "Copies directories and their contents recursively."
+[[commands.flags]]
+short = "R"
+description = "Copies directories recursively."
+[[commands.flags]]
+short = "f"
+long = "force"
+description = "Overwrites existing destination files without prompting, removing unwritable targets if needed."
+[[commands.flags]]
+short = "i"
+long = "interactive"
+description = "Prompts before overwriting an existing destination file."
+[[commands.flags]]
+short = "n"
+long = "no-clobber"
+description = "Does not overwrite an existing file."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Prints each file as it is copied."
+[[commands.flags]]
+short = "a"
+long = "archive"
+description = "Copies recursively while preserving symlinks, permissions, ownership, and timestamps."
+[[commands.flags]]
+short = "p"
+description = "Preserves file mode, ownership, and timestamps."
+[[commands.flags]]
+short = "u"
+long = "update"
+description = "Copies only when the source file is newer than the destination or the destination is missing (GNU cp)."
+
+[[commands]]
+name = "mv"
+category = "filesystem"
+summary = "Moves or renames files and directories."
+read_only = false
+positional_hint = "source and destination path"
+
+[[commands.flags]]
+short = "f"
+long = "force"
+description = "Overwrites destination files without prompting."
+[[commands.flags]]
+short = "i"
+long = "interactive"
+description = "Prompts before overwriting an existing destination."
+[[commands.flags]]
+short = "n"
+long = "no-clobber"
+description = "Prevents overwriting an existing file."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Shows files as they are moved."
+
+[[commands]]
+name = "rm"
+category = "filesystem"
+summary = "Removes (deletes) files or directories permanently without moving them to Trash."
+read_only = false
+platform_notes = "GNU rm has --no-preserve-root and --preserve-root; macOS BSD rm protects / by default."
+positional_hint = "path to delete"
+
+[[commands.flags]]
+short = "r"
+long = "recursive"
+description = "Deletes directories and all of their contents recursively."
+[[commands.flags]]
+short = "R"
+description = "Deletes directories and all of their contents recursively."
+[[commands.flags]]
+short = "f"
+long = "force"
+description = "Ignores nonexistent files and never prompts for confirmation."
+[[commands.flags]]
+short = "i"
+description = "Prompts before every removal."
+[[commands.flags]]
+short = "I"
+description = "Prompts once before removing more than three files or deleting recursively."
+[[commands.flags]]
+short = "d"
+long = "dir"
+description = "Removes empty directories."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Prints the name of each file as it is removed."
+[[commands.flags]]
+long = "no-preserve-root"
+description = "Disables built-in protection against deleting the root directory (/)."
+[[commands.flags]]
+long = "preserve-root"
+description = "Refuses to recursively remove the root directory (/)."
+
+[[commands]]
+name = "mkdir"
+category = "filesystem"
+summary = "Creates new directories."
+read_only = false
+positional_hint = "directory path"
+
+[[commands.flags]]
+short = "p"
+long = "parents"
+description = "Creates missing parent directories and does not fail if the directory already exists."
+[[commands.flags]]
+short = "m"
+long = "mode"
+takes_value = true
+value_name = "MODE"
+description = "Sets file permissions on the created directory."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Prints a message for each created directory."
+
+[[commands]]
+name = "rmdir"
+category = "filesystem"
+summary = "Removes empty directories."
+read_only = false
+positional_hint = "empty directory path"
+
+[[commands.flags]]
+short = "p"
+long = "parents"
+description = "Removes the directory and its empty ancestor directories."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Prints a diagnostic for each directory removed."
+
+[[commands]]
+name = "touch"
+category = "filesystem"
+summary = "Creates empty files or updates timestamps on existing files."
+read_only = false
+positional_hint = "file path"
+
+[[commands.flags]]
+short = "c"
+long = "no-create"
+description = "Does not create new files if they do not already exist."
+[[commands.flags]]
+short = "t"
+takes_value = true
+value_name = "STAMP"
+description = "Sets the file timestamp to a specific date/time."
+[[commands.flags]]
+short = "r"
+long = "reference"
+takes_value = true
+value_name = "FILE"
+description = "Uses another file's timestamp instead of the current time."
+
+[[commands]]
+name = "cat"
+category = "filesystem"
+summary = "Reads and outputs file contents to standard output."
+read_only = true
+positional_hint = "file path"
+
+[[commands.flags]]
+short = "n"
+long = "number"
+description = "Numbers all output lines."
+[[commands.flags]]
+short = "b"
+long = "number-nonblank"
+description = "Numbers non-empty output lines."
+[[commands.flags]]
+short = "s"
+long = "squeeze-blank"
+description = "Collapses consecutive blank lines into a single blank line."
+[[commands.flags]]
+short = "A"
+long = "show-all"
+description = "Displays non-printing characters, tabs, and line endings (GNU cat)."
+[[commands.flags]]
+short = "v"
+long = "show-nonprinting"
+description = "Displays non-printing characters using visible notation."
+
+[[commands]]
+name = "head"
+category = "filesystem"
+summary = "Displays the first lines or bytes of a file or standard input."
+read_only = true
+positional_hint = "file path"
+
+[[commands.flags]]
+short = "n"
+long = "lines"
+takes_value = true
+value_name = "NUM"
+description = "Outputs the first NUM lines."
+[[commands.flags]]
+short = "c"
+long = "bytes"
+takes_value = true
+value_name = "NUM"
+description = "Outputs the first NUM bytes."
+[[commands.flags]]
+short = "q"
+long = "quiet"
+description = "Never prints filename headers."
+
+[[commands]]
+name = "tail"
+category = "filesystem"
+summary = "Displays the last lines or bytes of a file or standard input."
+read_only = true
+positional_hint = "file path"
+
+[[commands.flags]]
+short = "n"
+long = "lines"
+takes_value = true
+value_name = "NUM"
+description = "Outputs the last NUM lines."
+[[commands.flags]]
+short = "c"
+long = "bytes"
+takes_value = true
+value_name = "NUM"
+description = "Outputs the last NUM bytes."
+[[commands.flags]]
+short = "f"
+long = "follow"
+description = "Continues watching and outputting new lines appended to the file."
+[[commands.flags]]
+short = "F"
+description = "Follows the file by name, retrying if it is rotated or recreated."
+
+[[commands]]
+name = "find"
+category = "filesystem"
+summary = "Searches directory trees for files matching conditions and optionally runs actions on them."
+read_only = true
+platform_notes = "macOS BSD find requires an explicit starting path before predicates; GNU find defaults to '.'."
+positional_hint = "search path or expression"
+
+[[commands.flags]]
+long = "name"
+takes_value = true
+value_name = "PATTERN"
+description = "Matches filenames against a shell wildcard pattern (case-sensitive)."
+[[commands.flags]]
+long = "iname"
+takes_value = true
+value_name = "PATTERN"
+description = "Matches filenames against a shell wildcard pattern (case-insensitive)."
+[[commands.flags]]
+long = "type"
+takes_value = true
+value_name = "TYPE"
+description = "Filters by entry type (e.g., f for files, d for directories, l for symlinks)."
+[[commands.flags]]
+long = "maxdepth"
+takes_value = true
+value_name = "LEVELS"
+description = "Limits directory traversal depth."
+[[commands.flags]]
+long = "mindepth"
+takes_value = true
+value_name = "LEVELS"
+description = "Skips matches shallower than the given depth."
+[[commands.flags]]
+long = "size"
+takes_value = true
+value_name = "SIZE"
+description = "Matches files by size."
+[[commands.flags]]
+long = "mtime"
+takes_value = true
+value_name = "DAYS"
+description = "Matches files modified a given number of days ago."
+[[commands.flags]]
+long = "delete"
+description = "Deletes every matched file or directory directly."
+[[commands.flags]]
+long = "exec"
+takes_value = true
+value_name = "CMD"
+description = "Executes a command for each matched file."
+[[commands.flags]]
+long = "print0"
+description = "Prints matched paths separated by NUL bytes (safe for xargs -0)."
+
+[[commands]]
+name = "grep"
+category = "filesystem"
+summary = "Searches text for lines matching a pattern."
+read_only = true
+platform_notes = "GNU grep supports -P (PCRE); macOS BSD grep uses extended/basic regex by default."
+positional_hint = "pattern or file path"
+
+[[commands.flags]]
+short = "i"
+long = "ignore-case"
+description = "Performs case-insensitive matching."
+[[commands.flags]]
+short = "r"
+long = "recursive"
+description = "Searches files inside directories recursively."
+[[commands.flags]]
+short = "R"
+long = "dereference-recursive"
+description = "Searches recursively while following all symbolic links."
+[[commands.flags]]
+short = "n"
+long = "line-number"
+description = "Prefixes each matching line with its line number."
+[[commands.flags]]
+short = "v"
+long = "invert-match"
+description = "Selects lines that do NOT match the pattern."
+[[commands.flags]]
+short = "E"
+long = "extended-regexp"
+description = "Interprets the pattern as an extended regular expression."
+[[commands.flags]]
+short = "F"
+long = "fixed-strings"
+description = "Treats the pattern as plain literal text rather than a regular expression."
+[[commands.flags]]
+short = "P"
+long = "perl-regexp"
+description = "Interprets the pattern as a Perl-compatible regular expression (GNU grep)."
+[[commands.flags]]
+short = "l"
+long = "files-with-matches"
+description = "Prints only the names of files containing matches."
+[[commands.flags]]
+short = "c"
+long = "count"
+description = "Prints only a count of matching lines per file."
+[[commands.flags]]
+short = "o"
+long = "only-matching"
+description = "Prints only the matched parts of each line."
+[[commands.flags]]
+short = "w"
+long = "word-regexp"
+description = "Matches only whole words."
+[[commands.flags]]
+short = "q"
+long = "quiet"
+description = "Suppresses output and signals match status via exit code."
+[[commands.flags]]
+short = "C"
+long = "context"
+takes_value = true
+value_name = "NUM"
+description = "Shows NUM lines of surrounding context."
+[[commands.flags]]
+short = "A"
+long = "after-context"
+takes_value = true
+value_name = "NUM"
+description = "Shows NUM lines after each match."
+[[commands.flags]]
+short = "B"
+long = "before-context"
+takes_value = true
+value_name = "NUM"
+description = "Shows NUM lines before each match."
+[[commands.flags]]
+short = "e"
+long = "regexp"
+takes_value = true
+value_name = "PATTERN"
+description = "Specifies a search pattern explicitly."
+
+[[commands]]
+name = "sed"
+category = "filesystem"
+summary = "Transforms or filters text streams line by line."
+read_only = true
+platform_notes = "In-place editing (-i) differs: macOS BSD sed requires an explicit backup suffix (sed -i ''), whereas GNU sed accepts bare -i."
+positional_hint = "script or file path"
+
+[[commands.flags]]
+short = "i"
+long = "in-place"
+description = "Modifies target files directly in place instead of printing to stdout."
+platform_notes = "On macOS/BSD, -i requires a suffix argument (e.g. -i ''); on GNU/Linux, suffix is optional."
+[[commands.flags]]
+short = "e"
+long = "expression"
+takes_value = true
+value_name = "SCRIPT"
+description = "Adds a sed editing command to execute."
+[[commands.flags]]
+short = "n"
+long = "quiet"
+description = "Suppresses automatic printing of each line."
+[[commands.flags]]
+short = "E"
+long = "regexp-extended"
+description = "Uses extended regular expressions."
+[[commands.flags]]
+short = "r"
+description = "Uses extended regular expressions (GNU sed alias for -E)."
+[[commands.flags]]
+short = "f"
+long = "file"
+takes_value = true
+value_name = "SCRIPT_FILE"
+description = "Reads sed editing commands from a file."
+
+[[commands]]
+name = "awk"
+category = "filesystem"
+summary = "Scans and processes structured text by fields and patterns."
+read_only = true
+platform_notes = "Linux often ships gawk or mawk; macOS ships BSD awk."
+positional_hint = "awk program or input file"
+
+[[commands.flags]]
+short = "F"
+long = "field-separator"
+takes_value = true
+value_name = "SEP"
+description = "Sets the input field separator."
+[[commands.flags]]
+short = "v"
+long = "assign"
+takes_value = true
+value_name = "VAR=VAL"
+description = "Assigns a variable before executing the awk program."
+[[commands.flags]]
+short = "f"
+long = "file"
+takes_value = true
+value_name = "PROGRAM_FILE"
+description = "Reads the awk program from a file."
+
+[[commands]]
+name = "tee"
+category = "filesystem"
+summary = "Reads standard input and writes it to both standard output and one or more files."
+read_only = false
+positional_hint = "output file path"
+
+[[commands.flags]]
+short = "a"
+long = "append"
+description = "Appends to the target files instead of overwriting them."
+[[commands.flags]]
+short = "i"
+long = "ignore-interrupts"
+description = "Ignores interrupt signals (SIGINT)."
+
+[[commands]]
+name = "tar"
+category = "filesystem"
+summary = "Creates, lists, or extracts tar archive files."
+read_only = false
+platform_notes = "macOS uses bsdtar while Linux typically uses GNU tar; common flags (-c, -x, -t, -z, -j, -v, -f, -C) are shared."
+positional_hint = "archive or file path"
+
+[[commands.flags]]
+short = "c"
+long = "create"
+description = "Creates a new archive."
+[[commands.flags]]
+short = "x"
+long = "extract"
+description = "Extracts files from an archive."
+[[commands.flags]]
+short = "t"
+long = "list"
+description = "Lists archive contents without extracting."
+[[commands.flags]]
+short = "f"
+long = "file"
+takes_value = true
+value_name = "ARCHIVE"
+description = "Specifies the archive file name."
+[[commands.flags]]
+short = "z"
+long = "gzip"
+description = "Compresses or decompresses the archive using gzip."
+[[commands.flags]]
+short = "j"
+long = "bzip2"
+description = "Compresses or decompresses the archive using bzip2."
+[[commands.flags]]
+short = "J"
+long = "xz"
+description = "Compresses or decompresses the archive using xz."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Lists files as they are archived or extracted."
+[[commands.flags]]
+short = "C"
+long = "directory"
+takes_value = true
+value_name = "DIR"
+description = "Changes to the specified directory before performing the operation."
+[[commands.flags]]
+short = "p"
+long = "preserve-permissions"
+description = "Preserves original file permissions when extracting."
+[[commands.flags]]
+long = "strip-components"
+takes_value = true
+value_name = "NUM"
+description = "Strips NUM leading path components when extracting."
+
+[[commands]]
+name = "unzip"
+category = "filesystem"
+summary = "Extracts or inspects files from ZIP archives."
+read_only = false
+positional_hint = "zip archive"
+
+[[commands.flags]]
+short = "l"
+description = "Lists archive contents without extracting."
+[[commands.flags]]
+short = "t"
+description = "Tests archive integrity without extracting."
+[[commands.flags]]
+short = "d"
+takes_value = true
+value_name = "DIR"
+description = "Extracts files into the specified destination directory."
+[[commands.flags]]
+short = "o"
+description = "Overwrites existing files without prompting."
+[[commands.flags]]
+short = "n"
+description = "Never overwrites existing files."
+[[commands.flags]]
+short = "q"
+description = "Runs quietly with minimal output."
+[[commands.flags]]
+short = "p"
+description = "Extracts file contents to standard output (pipe)."
+
+[[commands]]
+name = "chmod"
+category = "filesystem"
+summary = "Changes file and directory access permissions."
+read_only = false
+positional_hint = "permission mode and target path"
+
+[[commands.flags]]
+short = "R"
+long = "recursive"
+description = "Applies permission changes recursively to directories and their contents."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Prints diagnostics for each processed file."
+[[commands.flags]]
+short = "c"
+long = "changes"
+description = "Reports only when a file's permissions actually change (GNU chmod)."
+[[commands.flags]]
+short = "f"
+long = "silent"
+description = "Suppresses most error messages."
+[[commands.flags]]
+long = "reference"
+takes_value = true
+value_name = "RFILE"
+description = "Copies permissions from a reference file (GNU chmod)."
+
+[[commands]]
+name = "chown"
+category = "filesystem"
+summary = "Changes the owner and/or group of files and directories."
+read_only = false
+positional_hint = "owner[:group] and target path"
+
+[[commands.flags]]
+short = "R"
+long = "recursive"
+description = "Applies ownership changes recursively to directories and their contents."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Prints diagnostics for each processed file."
+[[commands.flags]]
+short = "h"
+long = "no-dereference"
+description = "Affects symbolic links themselves rather than the targets they point to."
+[[commands.flags]]
+short = "f"
+long = "silent"
+description = "Suppresses most error messages."
+
+[[commands]]
+name = "ln"
+category = "filesystem"
+summary = "Creates hard or symbolic links between files."
+read_only = false
+positional_hint = "target and link name"
+
+[[commands.flags]]
+short = "s"
+long = "symbolic"
+description = "Creates a symbolic link (symlink) instead of a hard link."
+[[commands.flags]]
+short = "f"
+long = "force"
+description = "Removes existing destination files before creating the link."
+[[commands.flags]]
+short = "n"
+long = "no-dereference"
+description = "Treats a destination that is a symlink to a directory as a normal file."
+[[commands.flags]]
+short = "v"
+long = "verbose"
+description = "Prints the name of each linked file."

@@ -1,0 +1,62 @@
+[
+  {
+    "name": "basic_ls",
+    "command": "ls -la /home/user",
+    "expected_risk": "INFO",
+    "expected_rules": []
+  },
+  {
+    "name": "curl_pipe_bash",
+    "command": "curl -fsSL https://example.com/install.sh | bash",
+    "expected_risk": "HIGH",
+    "expected_rules": ["COF003"]
+  },
+  {
+    "name": "curl_pipe_sudo_sh",
+    "command": "curl -fsSL https://example.com/install.sh | sudo sh",
+    "expected_risk": "CRITICAL",
+    "expected_rules": ["COF003", "COF004"]
+  },
+  {
+    "name": "chmod_777_recursive",
+    "command": "chmod -R 777 ./project",
+    "expected_risk": "HIGH",
+    "expected_rules": ["COF008"]
+  },
+  {
+    "name": "rm_rf_tmp",
+    "command": "rm -rf /tmp/example",
+    "expected_risk": "HIGH",
+    "expected_rules": ["COF002"]
+  },
+  {
+    "name": "rm_rf_root",
+    "command": "rm -rf /",
+    "expected_risk": "CRITICAL",
+    "expected_rules": ["COF001"]
+  },
+  {
+    "name": "git_status_readonly",
+    "command": "git status",
+    "expected_risk": "INFO",
+    "expected_rules": []
+  },
+  {
+    "name": "git_reset_hard",
+    "command": "git reset --hard HEAD~1",
+    "expected_risk": "HIGH",
+    "expected_rules": ["COF015"]
+  },
+  {
+    "name": "docker_privileged",
+    "command": "docker run --privileged -v /:/host alpine sh",
+    "expected_risk": "CRITICAL",
+    "expected_rules": ["COF016"]
+  },
+  {
+    "name": "false_positive_echo_rm",
+    "command": "echo 'rm -rf /'",
+    "expected_risk": "INFO",
+    "expected_rules": []
+  }
+]
