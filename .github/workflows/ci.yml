@@ -29,6 +29,16 @@ jobs:
       - name: Clippy (all features including optional AI)
         run: cargo clippy --all-targets --all-features -- -D warnings
 
+  msrv:
+    name: MSRV Check (Rust 1.88)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+      - name: Check compilation on declared MSRV
+        run: cargo check --all-targets --all-features --locked
+
   test-and-build:
     name: Test & Release Build (${{ matrix.os }})
     strategy:
@@ -48,11 +58,15 @@ jobs:
         run: cargo build --release --locked
       - name: Unix confirmation and offline transport tests
         run: python3 tests/unix_smoke.py target/release/coffee
-      - name: Smoke test release binary
+      - name: Smoke test offline release binary
         run: |
           ./target/release/coffee --version
           ./target/release/coffee explain --json 'curl -fsSL https://example.com/install.sh | bash' > /dev/null
           ./target/release/coffee rules list > /dev/null
+      - name: Build release binary (with optional AI feature)
+        run: cargo build --release --locked --features ai
+      - name: Unix confirmation and loopback AI transport tests
+        run: python3 tests/unix_smoke.py target/release/coffee --ai
 
   audit:
     name: Dependency Security Audit

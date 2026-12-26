@@ -1,6 +1,5 @@
 //! Command-line interface definition and dispatch for Coffee.
 
-use crate::sanitize::sanitize_inline;
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::path::PathBuf;
 
@@ -19,6 +18,7 @@ use crate::output::{OutputFormat, RenderOptions};
 use crate::parser::DEFAULT_MAX_INPUT_BYTES;
 use crate::risk::rules::{all_rules, find_rule};
 use crate::risk::RiskLevel;
+use crate::sanitize::sanitize_inline;
 use crate::{analyze_command, AnalysisResult};
 
 /// Coffee — Understand terminal commands before you execute them.

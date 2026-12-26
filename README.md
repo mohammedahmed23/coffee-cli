@@ -207,6 +207,8 @@ Findings
 [HIGH] COF008 — Overly permissive or dangerous permission change
   Reason: Grants world-writable permissions (`777`) recursively, allowing any local user to modify files.
   Suggested action: Choose permissions appropriate to the intended users (e.g., `755` for directories/executables or `644` for regular files).
+
+Static analysis cannot guarantee safety; actual effects depend on filesystem state, environment variables, permissions, and external targets.
 ```
 
 ### Compact & JSON Modes
@@ -222,11 +224,28 @@ coffee explain --json 'rm -rf /tmp/example'
 | Flag | Description |
 | --- | --- |
 | `--json` | Stable versioned JSON output (`schema_version: "1"`) |
-| `--plain` | Plain ASCII accessible output with no ANSI colors |
+| `--plain` | Plain text without ANSI colors (Unicode preserved) |
 | `--compact` | Concise single-screen breakdown |
 | `--verbose` | Adds byte spans, macOS/Linux platform notes, consequences, and disclaimer |
 | `--no-color` | Disables ANSI colors (also respects `NO_COLOR` and `CLICOLOR=0`) |
 | `--no-ai` | Forces offline-only analysis even when AI is enabled in config |
+
+---
+
+## Built-In Command Knowledge Base
+
+<details>
+<summary>View all 79 offline curated commands across 5 categories</summary>
+
+| Category | Commands |
+| --- | --- |
+| **Filesystem (20)** | `ls`, `cp`, `mv`, `rm`, `mkdir`, `rmdir`, `touch`, `cat`, `head`, `tail`, `find`, `grep`, `sed`, `awk`, `tee`, `tar`, `unzip`, `chmod`, `chown`, `ln` |
+| **System & Shells (32)** | `ps`, `top`, `kill`, `pkill`, `df`, `du`, `uname`, `whoami`, `id`, `env`, `export`, `sudo`, `systemctl`, `journalctl`, `bash`, `sh` (`dash`), `zsh`, `echo`, `printf`, `pwd`, `cd`, `which`, `xargs`, `base64`, `dd`, `mkfs` (`mkfs.*`), `fdisk`, `diskutil`, `crontab`, `eval`, `source` (`.`), `truncate` |
+| **Networking (11)** | `curl`, `wget`, `ssh`, `scp`, `rsync`, `ping`, `dig`, `nslookup`, `ip`, `ifconfig`, `nc` (`netcat`, `ncat`) |
+| **Development & Containers (10)** | `git`, `cargo`, `rustc`, `python`, `python3`, `pip` (`pip3`), `npm`, `node`, `docker` (`docker compose`, `docker-compose`), `kubectl` |
+| **Package Managers (6)** | `apt`, `apt-get`, `dnf`, `yum`, `pacman`, `brew` |
+
+</details>
 
 ---
 
@@ -288,7 +307,7 @@ coffee ai status
 coffee ai disable
 ```
 
-- Likely secrets (URL credentials, Bearer/API-key headers, password flags, attached credentials, secret env vars, known key prefixes, JWTs, PEM private keys) are **redacted locally** from both commands and summaries before any AI request is sent.
+- Likely secrets (URL credentials, Bearer/API-key headers, password flags, attached credentials, secret env vars, known key prefixes, JWTs, PEM private keys) are **heuristically redacted locally** from both commands and summaries before any AI request is sent. Because redaction is heuristic and local output still echoes command text, keep AI disabled when inspecting sensitive commands.
 - Remote endpoints require HTTPS, HTTP redirects are disabled, and changing provider, endpoint, or credential env var resets opt-in consent (`ai.enabled = false`).
 - Network timeouts or provider errors fall back cleanly to the offline local explanation.
 - AI output is treated as untrusted text, sanitized against terminal escape injection, never auto-executed, and **can never override deterministic security findings**.
@@ -297,11 +316,11 @@ coffee ai disable
 
 ## Privacy & Security
 
-- Zero telemetry, zero automatic network calls, zero command history saved by default (`privacy.history = false`).
+- Zero telemetry, zero automatic network calls, and no command history recording (`privacy.history` is reserved and inert).
 - Zero `unsafe` Rust (`unsafe_code = "forbid"` in `Cargo.toml`).
 - Never executes input, resolves environment secrets, expands command substitutions, or fetches URLs during analysis.
 - Sanitizes raw ANSI escape sequences, C0/C1 control codes, and Unicode bidirectional overrides (`U+202E`, etc.) across all output.
-- Enforces input size (64 KiB), token count (4,096), and nesting depth (16) limits.
+- Enforces input size (64 KiB), token count (4,096 per lexer invocation), and separate nesting depth (16) limits.
 
 **Limitations:** Static analysis **cannot guarantee safety**. Coffee does not sandbox executed commands, cannot inspect remote URLs or local script contents, and cannot observe shell aliases, symlinks, or runtime variable values. Read the full threat model in [docs/security-model.md](docs/security-model.md) and [SECURITY.md](SECURITY.md).
 

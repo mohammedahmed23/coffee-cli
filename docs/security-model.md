@@ -30,7 +30,7 @@ Coffee provides deterministic, offline AST-aware detection across 20 rules (`COF
 - Destructive Git operations (`git push --force`, `git reset --hard`, `git clean -fdx`, `git checkout -- .`, `git branch -D`)
 - Dangerous Docker/Kubernetes options (`--privileged`, host `/` or `/var/run/docker.sock` bind mounts, `--pid=host`, `--net=host`, `docker system prune --volumes`, `kubectl delete --all`)
 - Dynamic execution & unresolved variables in risky contexts (`eval`, `rm -rf $(...)`, `rm -rf $VAR/`)
-- Unknown commands, unrecognized flags, unsupported syntax, and hidden ANSI/Unicode bidirectional spoofing characters
+- Unknown commands, unrecognized flags, nonstandard executable paths, environment lookup overrides, unsupported syntax, and hidden ANSI/Unicode bidirectional spoofing characters
 
 ## 3. What Coffee Cannot Detect or Guarantee
 
@@ -45,12 +45,12 @@ Coffee provides deterministic, offline AST-aware detection across 20 rules (`COF
 | Threat | Mitigation |
 | --- | --- |
 | Accidental execution during inspection | Default mode, `explain`, `check`, `--stdin`, and paste mode never execute commands or spawn external processes. |
-| Confirmation bypass in scripts/pipelines | `coffee run` verifies `stdin.is_terminal()` and refuses non-interactive execution even if `y` is piped. |
+| Confirmation bypass in scripts/pipelines | `coffee run` requires interactive confirmation (cannot be disabled in config) and verifies all three streams (`stdin`, `stdout`, and `stderr`) are terminals, refusing execution even if `y` is piped. |
 | Shell injection during execution | Simple commands run directly via `std::process::Command` with exact AST argv; compound shell syntax is refused by default; `eval` is never used. |
 | Terminal escape / Trojan Source spoofing | `src/sanitize.rs` escapes ANSI CSI/OSC, BEL, C0/C1 controls, and Unicode Bidi overrides (`U+202A..U+202E`, `U+2066..U+2069`, etc.) and flags suspicious controls as `HIGH` risk (`COF020`). |
-| Parser resource exhaustion / DoS | Hard limits on input size (64 KiB), token count (4,096), nesting depth (16), and stdin read bytes. |
-| Malicious config tampering | Strict TOML schema (`deny_unknown_fields`), endpoint URL validation (HTTPS required except local Ollama), `api_key_env` identifier check (rejects raw secrets), `0600` config permissions on Unix. |
-| Secret leakage to optional AI | AI disabled by default; local redactor attempts to mask URL credentials, auth headers, password flags, secret env vars, known tokens, JWTs, and PEM blocks before transmission. |
+| Parser resource exhaustion / DoS | Hard limits on input size (64 KiB), token count (4,096 per lexer invocation), separate nesting depths (16), static inline shell inspection depth (3), and bounded stdin/config reads. |
+| Malicious config tampering | Strict TOML schema (`deny_unknown_fields`), atomic `0600` config persistence on Unix without following symlinks, endpoint URL validation (HTTPS required except local loopback Ollama, redirects disabled), and `api_key_env` identifier validation. |
+| Secret leakage to optional AI | AI disabled by default; local redactor heuristically masks URL credentials, auth headers, password flags, attached credentials, secret env vars, known tokens, JWTs, and PEM blocks in both command and summary text before transmission. |
 | Prompt injection in AI responses | AI output is strictly supplementary untrusted text, sanitized against escape sequences, never executed, and architecturally unable to alter `RiskReport`. |
 | Memory safety bugs | `#![forbid(unsafe_code)]` enforced at crate level. |
 
@@ -58,4 +58,4 @@ Coffee provides deterministic, offline AST-aware detection across 20 rules (`COF
 
 Treat configuration as trusted input. A custom HTTPS provider can receive command data and, for OpenAI, the selected credential. HTTPS does not establish that a destination is appropriate. Coffee rejects redirects. It does not enforce a network egress allowlist. Avoid secrets in endpoint paths, commands and captured output. Prompt injection can make the supplemental text misleading. Check the local findings independently.
 
-The parser limits each tokenization to 4,096 tokens. Subshell and substitution depths are tracked separately. Static inline shell inspection stops after three levels. Some ANSI-C escapes are rejected, and opaque substitutions inside parameter or arithmetic expansions are incomplete. Explicit compound execution hands the original text to /bin/sh, whose syntax can differ from the analyzer. Keep compound execution disabled unless you understand the entire command. A terminal prompt cannot establish human intent if another process controls the terminal.
+The parser limits each tokenization to 4,096 tokens. Subshell and substitution depths are tracked separately. Static inline shell inspection stops after three levels. Some ANSI-C escapes are rejected, and opaque substitutions inside parameter or arithmetic expansions are incomplete. Explicit compound execution hands the original text to `/bin/sh`, whose syntax can differ from the analyzer. Keep compound execution disabled unless you understand the entire command. A terminal prompt cannot establish human intent if another process controls the terminal.

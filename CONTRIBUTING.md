@@ -1,6 +1,6 @@
 # Contributing to Coffee
 
-Thank you for helping make terminal commands clearer and safer!
+Thank you for helping make terminal commands clearer and safer! Please review our [Code of Conduct](CODE_OF_CONDUCT.md) before contributing.
 
 ## Ways to Contribute
 
@@ -52,14 +52,26 @@ Guidelines:
 
 ```bash
 # Format check
-cargo fmt --check
+cargo fmt --all -- --check
 
 # Lint (both default and optional AI feature)
+cargo clippy --all-targets -- -D warnings
 cargo clippy --all-targets --all-features -- -D warnings
 
 # Run all unit, integration, and property tests
-cargo test
-cargo test --all-features
+cargo test --locked
+cargo test --locked --all-features
+
+# Build and run Unix PTY & transport smoke tests
+cargo build --release --locked
+python3 tests/unix_smoke.py target/release/coffee
+```
+
+### Parser Fuzzing (Optional, Requires Nightly + `cargo-fuzz`)
+
+```bash
+cargo install cargo-fuzz
+cargo +nightly fuzz run fuzz_parser --fuzz-dir fuzz
 ```
 
 ### Coding Standards
