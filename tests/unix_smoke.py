@@ -70,13 +70,23 @@ def verify_paste_safety():
     #    discard the trailing line via tcflush so the parent shell NEVER reads it.
     master, slave = pty.openpty()
     try:
-        shell_cmd = (
-            '"$1"; '
-            'if read -r -t 1 leftover; then echo "LEAK:$leftover"; exit 99; '
-            'else echo "FLUSHED_CLEAN"; fi'
+        helper = (
+            "import os, select, subprocess, sys\n"
+            "rc = subprocess.call([sys.argv[1]])\n"
+            "if rc != 0:\n"
+            "    sys.exit(rc)\n"
+            "r, _, _ = select.select([0], [], [], 0.3)\n"
+            "if r:\n"
+            "    data = os.read(0, 4096)\n"
+            "    if data:\n"
+            "        sys.stdout.write(f'LEAK:{data!r}\\n')\n"
+            "        sys.stdout.flush()\n"
+            "        sys.exit(99)\n"
+            "sys.stdout.write('FLUSHED_CLEAN\\n')\n"
+            "sys.stdout.flush()\n"
         )
         with subprocess.Popen(
-            ["/bin/sh", "-c", shell_cmd, "_", str(BINARY)],
+            [sys.executable, "-c", helper, str(BINARY)],
             stdin=slave,
             stdout=slave,
             stderr=slave,
