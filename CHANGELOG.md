@@ -4,6 +4,30 @@ All notable changes to Coffee will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-29
+
+### Security
+- **Unified wrapper unwrapping (`src/invocation.rs`):** Added shared `resolve_invocation()` used across explanation and risk analysis to iteratively unwrap `sudo` (including inline `VAR=value`), `doas`, `pkexec`, `su -c`, `env`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `ionice`, `stdbuf`, `setsid`, `busybox`, and `xargs`, preventing `block_critical` and risk-score bypasses (`env` alone remains `INFO`).
+- **Safe interactive paste mode (`src/paste.rs`):** Replaced canonical line reading on Unix with safe zero-`unsafe` `rustix::termios` non-canonical reading, xterm bracketed paste (`\x1b[?2004h`/`\x1b[?2004l`), and `tcflush(IFlush)` + `TCSAFLUSH` teardown on every exit path. Prevents leftover lines from multi-line pastes (e.g., embedded `exit`) from spilling into the parent shell and eliminates the 4,095-byte Linux canonical line buffer truncation limit.
+- **Output-boundary terminal & JSON sanitization (`src/sanitize.rs`, `src/parser/recursive.rs`, `src/output/`):** Fixed raw escape leaks in unparsed command substitution notices, added sanitization across every dynamic string in text and JSON output, expanded detection to invisible zero-width/tag characters (`U+200B`–`U+200D`, `U+2060`, `U+FEFF`, `U+00AD`, `U+2028`/`U+2029`, `U+E0000`–`U+E007F`), and added non-ASCII URL look-alike hostname alerts.
+- **Remote script execution & pipeline analysis (`src/risk/engine.rs`):** Inspected subshells and groups in pipelines (`curl ... | (bash)`, `curl ... | { bash; }`), `source`/`.` stdin execution, here-strings (`bash <<< "$(curl ...)"`), process substitutions (`bash <(curl ...)`), download-then-execute chains (`curl -fsSLo i.sh ... && sh i.sh`), literal `echo`/`printf | sh`, and rated uninspected script files (`bash file.sh`) conservatively as `UNKNOWN`.
+- **Redirect security checks:** Detected bash/zsh `>& file` overwrites, `/dev/tcp/` and `/dev/udp/` reverse-shell redirects (`CRITICAL`), and sensitive-file input redirections (`< ~/.ssh/id_rsa`, including `nc` exfiltration).
+- **Inline code & nested command inspection:** Rated inline `python -c`, `node -e`, and non-trivial `awk`/`sed` scripts as at least `UNKNOWN` (flagging `awk` `system()`/`getline`/pipes and GNU `sed` `e`/`w` commands), and statically analyzed nested commands inside `find -exec`/`-execdir`/`-ok` and `ssh <host> <cmd>`.
+- **Normalized argument & flag parsing:** Added shared `NormalizedArgs` so clustered short flags (`-fsSLo`, `-Rf`, `-itv`, `-fu`, `-sk`), attached values (`-v/:/host`), `=value` flags (`--privileged=true`, `--mount type=bind,src=/,dst=/host`), quoted flags (`"-rf"`), `git push origin +main`, `git checkout .`, `ln -sf ... ~/.bashrc`, and expanded dangerous env overrides (`LD_AUDIT`, `GIT_SSH_COMMAND`, `NODE_OPTIONS`, `PERL5LIB`, `PYTHONSTARTUP`, etc.) are all detected consistently.
+- **Lexical, glob, and brace path normalization (`src/risk/paths.rs`):** Normalized `//`, `/./`, `/../`, switched to whole-component prefix matching (eliminating false positives on `/usrdata`), handled glob and bounded brace patterns targeting sensitive/system paths (`/etc/shad?w`, `/etc/{shadow,hosts}`, `rm -rf ~/*`, `rm -rf /home/*`), and marked unquoted brace expansions as unsupported in the lexer.
+- **Expanded AI secret redaction (`src/ai/redact.rs`):** Redacted full values of `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, and `*-Key`/`*-Token`/`*-Secret`/`*-Auth` headers, URL query and form `k=v` secrets, JSON secret properties, context-aware short password flags (`mysql -p`, `sshpass -p`, `docker login -p`), and any long flag or env var matching secret patterns.
+- **CI & release supply-chain hardening:** Pinned all GitHub Actions in `ci.yml` and `release.yml` to immutable commit SHAs, removed shared caches from release builds, added SLSA build provenance attestations (`actions/attest-build-provenance`), scheduled weekly `rustsec/audit-check` runs, and added PR fuzz/property stress checks.
+
+### Changed
+- **Breaking (`coffee check --fail-on`):** `--fail-on` now fails conservatively (exit code `2`) on `UNKNOWN` commands and unsupported syntax by default so unanalyzed commands cannot slip past CI gates. Pass `--allow-unknown` to explicitly opt out.
+- **Continued scanning inside unsupported control flow:** Control-flow keywords (`if`, `then`, `elif`, `else`, `while`, `until`, `do`) still report unsupported syntax (`COF020`) while continuing to analyze inner commands (e.g., `if :; then rm -rf /usr; fi`).
+- **False-positive fixes:** `curl ... | python3 -m json.tool` and `curl ... | python3 -c '...'` no longer trigger remote script execution (`COF003`), and `/usrdata` no longer matches `/usr`.
+- **Broken config recovery:** `coffee config path` and `coffee config reset` now run before loading `config.toml` so corrupted configuration files can always be located and reset.
+
+### Added
+- 13 curated wrapper command definitions (`doas`, `pkexec`, `su`, `nohup`, `timeout`, `nice`, `ionice`, `stdbuf`, `setsid`, `busybox`, `time`, `command`, `exec`) in `data/commands/system.toml` (92 curated commands total).
+- Dedicated regression suite (`tests/bypass_tests.rs`), expanded AI redaction/CLI/property tests, and Unix PTY paste-safety smoke tests in `tests/unix_smoke.py`.
+
 ## [0.1.0] - 2026-12-26
 
 ### Added

@@ -16,6 +16,7 @@ use crate::output::json::{render_analysis_json, render_rule_json, render_rules_j
 use crate::output::text::{render_analysis, render_rule_detail, render_rules_list};
 use crate::output::{OutputFormat, RenderOptions};
 use crate::parser::DEFAULT_MAX_INPUT_BYTES;
+use crate::paste::{PasteEvent, PasteSession};
 use crate::risk::rules::{all_rules, find_rule};
 use crate::risk::RiskLevel;
 use crate::sanitize::sanitize_inline;
@@ -110,9 +111,14 @@ pub struct CheckArgs {
     pub stdin: bool,
 
     /// Exit with status 2 if the assessed risk level is at or above LEVEL
-    /// (info, low, unknown, medium, high, critical).
+    /// (info, low, unknown, medium, high, critical). By default, UNKNOWN also
+    /// fails unless `--allow-unknown` is passed.
     #[arg(long, value_name = "LEVEL")]
     pub fail_on: Option<RiskLevel>,
+
+    /// Allow `UNKNOWN` risk results to pass when `--fail-on` is set above `UNKNOWN`.
+    #[arg(long)]
+    pub allow_unknown: bool,
 }
 
 #[derive(Debug, Args)]
@@ -203,8 +209,31 @@ pub enum AiAction {
 /// Runs the CLI and returns the desired process exit code.
 pub fn run(mut cli: Cli) -> Result<i32> {
     let config_path = Config::resolve_path(cli.config.as_deref())?;
-    let cfg = Config::load(&config_path)?;
     let subcommand = cli.subcommand.take();
+
+    // Handle `config path` and `config reset` BEFORE loading config so a
+    // corrupted config file can never lock the user out of recovery.
+    if let Some(Commands::Config(ConfigArgs {
+        action: Some(ConfigAction::Path),
+    })) = &subcommand
+    {
+        println!("{}", sanitize_inline(&config_path.display().to_string()));
+        return Ok(0);
+    }
+    if let Some(Commands::Config(ConfigArgs {
+        action: Some(ConfigAction::Reset),
+    })) = &subcommand
+    {
+        let defaults = Config::default();
+        defaults.save(&config_path)?;
+        println!(
+            "Reset configuration to secure defaults in {}",
+            sanitize_inline(&config_path.display().to_string())
+        );
+        return Ok(0);
+    }
+
+    let cfg = Config::load(&config_path)?;
 
     match subcommand {
         Some(Commands::Explain(args)) => {
@@ -215,7 +244,7 @@ pub fn run(mut cli: Cli) -> Result<i32> {
         Some(Commands::Check(args)) => {
             let input = resolve_input(args.command, args.stdin)?;
             let opts = render_opts(&cli, &cfg, true);
-            run_check(&input, &cfg, opts, args.fail_on)
+            run_check(&input, &cfg, opts, args.fail_on, args.allow_unknown)
         }
         Some(Commands::Run(args)) => {
             let opts = render_opts(&cli, &cfg, false);
@@ -295,6 +324,7 @@ fn run_check(
     cfg: &Config,
     opts: RenderOptions,
     fail_on: Option<RiskLevel>,
+    allow_unknown: bool,
 ) -> Result<i32> {
     // Check mode is strictly offline deterministic security analysis.
     let (_script, result) =
@@ -302,7 +332,9 @@ fn run_check(
     print_analysis(&result, opts)?;
 
     if let Some(threshold) = fail_on {
-        if result.risk.overall >= threshold {
+        if result.risk.overall >= threshold
+            || (result.risk.overall == RiskLevel::Unknown && !allow_unknown)
+        {
             return Ok(2);
         }
     }
@@ -360,45 +392,47 @@ fn run_paste_mode(cfg: &Config, allow_ai: bool, opts: RenderOptions) -> Result<i
     println!("Interactive paste mode (explain-only; commands are NEVER executed here).");
     println!("Paste a command and press Enter. Type `exit` or press Ctrl-D to quit.\n");
 
-    let mut reader = stdin.lock();
-    let mut line = String::new();
+    let mut session = PasteSession::enter()?;
     loop {
         print!("coffee> ");
         io::stdout().flush()?;
-        line.clear();
 
-        let bytes = (&mut reader)
-            .take((DEFAULT_MAX_INPUT_BYTES + 1) as u64)
-            .read_line(&mut line)?;
-        if bytes == 0 {
-            println!();
-            break;
-        }
-        if line.len() > DEFAULT_MAX_INPUT_BYTES {
-            eprintln!(
-                "Error: pasted input exceeds maximum allowed size ({DEFAULT_MAX_INPUT_BYTES} bytes).\n"
-            );
-            return Ok(2);
-        }
-
-        let trimmed = line.trim_end_matches(['\r', '\n']);
-        if trimmed.is_empty() {
-            continue;
-        }
-        if matches!(trimmed, "exit" | "quit" | ":q") {
-            break;
-        }
-
-        match analyze_command(trimmed, cfg, allow_ai) {
-            Ok((_script, result)) => {
-                print_analysis(&result, opts)?;
+        match session.read_entry()? {
+            PasteEvent::Eof => break,
+            PasteEvent::TooLarge => {
+                eprintln!(
+                    "Error: pasted input exceeds maximum allowed size ({DEFAULT_MAX_INPUT_BYTES} bytes); pending input discarded.\n"
+                );
             }
-            Err(err) => {
-                eprintln!("Parse error: {}\n", sanitize_inline(&err.to_string()));
+            PasteEvent::InvalidUtf8 => {
+                eprintln!("Error: input contained invalid UTF-8 bytes; pending input discarded.\n");
+            }
+            PasteEvent::Input {
+                text,
+                from_bracketed_paste,
+            } => {
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if !from_bracketed_paste && matches!(trimmed, "exit" | "quit" | ":q") {
+                    session.flush_input();
+                    break;
+                }
+
+                match analyze_command(trimmed, cfg, allow_ai) {
+                    Ok((_script, result)) => {
+                        print_analysis(&result, opts)?;
+                    }
+                    Err(err) => {
+                        eprintln!("Parse error: {}\n", sanitize_inline(&err.to_string()));
+                    }
+                }
             }
         }
     }
 
+    session.flush_input();
     Ok(0)
 }
 

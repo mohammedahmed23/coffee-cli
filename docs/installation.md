@@ -44,13 +44,17 @@ When a version tag (`vX.Y.Z`) is built via `.github/workflows/release.yml`, rele
    - macOS Intel: `coffee-vX.Y.Z-x86_64-apple-darwin.tar.gz`
    - Linux x86_64: `coffee-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz`
    - Linux ARM64: `coffee-vX.Y.Z-aarch64-unknown-linux-gnu.tar.gz`
-2. Verify the SHA-256 checksum before extracting:
+2. Verify both the SLSA build provenance attestation and SHA-256 checksum before extracting:
    ```bash
    archive=coffee-vX.Y.Z-aarch64-apple-darwin.tar.gz  # Set to the downloaded filename
-   # Linux
+
+   # Verify GitHub build provenance attestation (requires GitHub CLI `gh`)
+   gh attestation verify "$archive" --repo mohammedahmed23/coffee-cli
+
+   # Verify SHA-256 checksum (Linux)
    sha256sum -c SHA256SUMS.txt --ignore-missing
 
-   # macOS
+   # Verify SHA-256 checksum (macOS)
    grep -F "  $archive" SHA256SUMS.txt | shasum -a 256 -c -
    ```
 3. Extract and install the binary into your `PATH`:

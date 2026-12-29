@@ -493,6 +493,25 @@ impl<'a> Lexer<'a> {
                 }
             }
 
+            // Unquoted brace expansion `{a,b}` or `{1..5}` (excluding standalone `{` group
+            // delimiter and `{}` placeholder used by `find -exec`).
+            if ch == '{' {
+                if let Some(brace_len) = find_brace_expansion_len(self.remaining()) {
+                    flush_literal(&mut parts, &mut literal_buf, literal_start, self.pos);
+                    let b_start = self.pos;
+                    let raw = self.remaining()[..brace_len].to_string();
+                    self.pos += brace_len;
+                    parts.push(WordPart::Unsupported {
+                        kind: "brace_expansion".to_string(),
+                        raw,
+                        reason: "Shell brace expansion generates multiple arguments at runtime and is not fully evaluated for execution.".to_string(),
+                        span: Span::new(b_start, self.pos),
+                    });
+                    literal_start = self.pos;
+                    continue;
+                }
+            }
+
             // Regular literal character.
             if literal_buf.is_empty() {
                 literal_start = self.pos;
@@ -958,6 +977,41 @@ fn find_glob_bracket_len(s: &str) -> Option<usize> {
         if c == ']' && idx > 1 {
             return Some(idx + 1);
         }
+    }
+    None
+}
+
+fn find_brace_expansion_len(s: &str) -> Option<usize> {
+    if !s.starts_with('{') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut has_comma_or_range = false;
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if matches!(
+            b,
+            b' ' | b'\t' | b'\n' | b'\r' | b'|' | b'&' | b';' | b'(' | b')' | b'<' | b'>'
+        ) {
+            return None;
+        }
+        if b == b'{' {
+            depth += 1;
+        } else if b == b'}' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                return if has_comma_or_range {
+                    Some(i + 1)
+                } else {
+                    None
+                };
+            }
+        } else if depth == 1 && (b == b',' || (b == b'.' && bytes.get(i + 1) == Some(&b'.'))) {
+            has_comma_or_range = true;
+        }
+        i += 1;
     }
     None
 }

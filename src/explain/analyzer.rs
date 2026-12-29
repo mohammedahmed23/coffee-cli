@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use crate::explain::{BreakdownItem, BreakdownKind, Explanation};
+use crate::invocation::resolve_invocation;
 use crate::knowledge::schema::{CommandSpec, FlagSpec, SubcommandSpec};
 use crate::knowledge::{basename, KnowledgeBase};
 use crate::parser::ast::{
@@ -271,11 +272,20 @@ impl ExplainCtx<'_> {
         }
     }
 
-    fn explain_command_words(&mut self, mut words: &[Word], receives_pipe: bool) {
-        while let Some(idx) = unwrap_sudo_index(words) {
-            self.explain_single_invocation(&words[..idx], self.kb.lookup("sudo"), false);
-            words = &words[idx..];
+    fn explain_command_words(&mut self, words: &[Word], receives_pipe: bool) {
+        let resolved = resolve_invocation(words);
+        for layer in &resolved.wrappers {
+            self.explain_single_invocation(layer.words, self.kb.lookup(&layer.name), false);
+            if layer.raw_program.contains('/')
+                && !matches!(
+                    layer.raw_program.rsplit_once('/'),
+                    Some(("/bin" | "/usr/bin" | "/sbin" | "/usr/sbin", _))
+                )
+            {
+                self.unknown_commands.insert(layer.raw_program.clone());
+            }
         }
+        let words = resolved.target_words;
         let Some(prog_word) = words.first() else {
             return;
         };
@@ -454,8 +464,8 @@ impl ExplainCtx<'_> {
                 }
             }
 
-            // Long flags `--flag` or `--flag=value`.
-            if !after_double_dash && val.starts_with("--") && val.len() > 2 && !word.has_quoting() {
+            // Long flags `--flag` or `--flag=value` (do not skip quoted flags: shells pass them identically).
+            if !after_double_dash && val.starts_with("--") && val.len() > 2 {
                 let raw_long = &val[2..];
                 let (flag_name, inline_val) = match raw_long.split_once('=') {
                     Some((k, v)) => (k, Some(v)),
@@ -510,7 +520,7 @@ impl ExplainCtx<'_> {
             }
 
             // Short flags (`-a`, `-fsSL`, `-9`, `-KILL`, or single-dash long flags like `find -name`).
-            if !after_double_dash && val.starts_with('-') && val.len() > 1 && !word.has_quoting() {
+            if !after_double_dash && val.starts_with('-') && val.len() > 1 {
                 // Signal flags on kill / pkill (`-9`, `-KILL`, `-TERM`, `-HUP`, `-15`).
                 if matches!(base_name.as_str(), "kill" | "pkill") {
                     if let Some(sig_desc) = explain_signal_flag(&val) {
@@ -822,7 +832,16 @@ impl ExplainCtx<'_> {
                 format!("Opens `{target_disp}` for both reading and writing on {fd_label}.")
             }
             RedirectKind::DupOutput => {
-                format!("Duplicates {fd_label} to file descriptor `{target_disp}`.")
+                let raw_t = redir.target.display_value();
+                let is_fd = raw_t == "-"
+                    || (!raw_t.is_empty() && raw_t.bytes().all(|b| b.is_ascii_digit()));
+                if redir.fd.is_none() && !is_fd {
+                    format!(
+                        "Redirects both standard output and standard error to `{target_disp}` (bash/zsh shorthand for `&>`), overwriting any existing file."
+                    )
+                } else {
+                    format!("Duplicates {fd_label} to file descriptor `{target_disp}`.")
+                }
             }
             RedirectKind::DupInput => {
                 format!("Duplicates {fd_label} from file descriptor `{target_disp}`.")

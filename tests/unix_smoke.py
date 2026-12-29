@@ -65,6 +65,101 @@ def verify_terminal():
     config.write_text("")
 
 
+def verify_paste_safety():
+    # 1. Multi-line paste containing `exit` followed by a malicious trailing line must
+    #    discard the trailing line via tcflush so the parent shell NEVER reads it.
+    master, slave = pty.openpty()
+    try:
+        shell_cmd = (
+            '"$1"; '
+            'if read -r -t 1 leftover; then echo "LEAK:$leftover"; exit 99; '
+            'else echo "FLUSHED_CLEAN"; fi'
+        )
+        with subprocess.Popen(
+            ["/bin/sh", "-c", shell_cmd, "_", str(BINARY)],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+        ) as proc:
+            try:
+                out = b""
+                while b"coffee> " not in out:
+                    assert select.select([master], [], [], 5)[0], out
+                    out += os.read(master, 65536)
+                os.write(master, b"ls -la\nexit\necho THIS-RAN-IN-YOUR-SHELL\n")
+                while proc.poll() is None:
+                    if select.select([master], [], [], 0.2)[0]:
+                        out += os.read(master, 65536)
+                while select.select([master], [], [], 0.1)[0]:
+                    chunk = os.read(master, 65536)
+                    if not chunk:
+                        break
+                    out += chunk
+                assert proc.returncode == 0, (proc.returncode, out)
+                assert b"FLUSHED_CLEAN" in out, out
+                assert b"LEAK:" not in out, out
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+    # 2. Bracketed paste (TERM=xterm-256color): an `exit` line inside a pasted block
+    #    must be analyzed as input rather than terminating Coffee.
+    master, slave = pty.openpty()
+    try:
+        env = dict(os.environ, TERM="xterm-256color")
+        with subprocess.Popen(
+            [BINARY], stdin=slave, stdout=slave, stderr=slave, env=env
+        ) as proc:
+            try:
+                out = b""
+                while b"coffee> " not in out:
+                    assert select.select([master], [], [], 5)[0], out
+                    out += os.read(master, 65536)
+                assert b"\x1b[?2004h" in out, out
+                os.write(master, b"\x1b[200~ls -la\nexit\necho STAY\x1b[201~")
+                # Wait for second prompt proving Coffee did NOT exit on pasted `exit`.
+                while out.count(b"coffee> ") < 2:
+                    assert select.select([master], [], [], 5)[0], out
+                    out += os.read(master, 65536)
+                assert proc.poll() is None, out
+                os.write(master, b"exit\n")
+                assert proc.wait(timeout=5) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+    # 3. Long pasted line (> 4,095 bytes) must NOT be silently truncated by Linux
+    #    canonical line buffering; trailing `&& rm -rf /` must still be flagged CRITICAL.
+    master, slave = pty.openpty()
+    try:
+        with subprocess.Popen([BINARY], stdin=slave, stdout=slave, stderr=slave) as proc:
+            try:
+                out = b""
+                while b"coffee> " not in out:
+                    assert select.select([master], [], [], 5)[0], out
+                    out += os.read(master, 65536)
+                payload = b"echo ok " + (b" " * 4980) + b"&& rm -rf /\n"
+                os.write(master, payload)
+                while out.count(b"coffee> ") < 2:
+                    assert select.select([master], [], [], 5)[0], out
+                    out += os.read(master, 65536)
+                assert b"CRITICAL" in out, out[-1000:]
+                os.write(master, b"exit\n")
+                assert proc.wait(timeout=5) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
 def verify_release_labels():
     workflow = (REPO / ".github/workflows/release.yml").read_text()
     step = workflow.split("name: Determine release tag")[1].split("run: |\n")[1].split("\n\n")[0]
@@ -118,6 +213,7 @@ with tempfile.TemporaryDirectory() as work:
     os.environ.update(HOME=work, PATH="/usr/bin:/bin", NO_COLOR="1",
                       COFFEE_CONFIG_PATH=str(Path(work) / "config.toml"))
     verify_terminal()
+    verify_paste_safety()
     verify_release_labels()
     verify_transport()
     os.chdir(REPO)

@@ -1,4 +1,8 @@
 //! Polished, accessible human-readable terminal renderer.
+//!
+//! Enforces output-boundary sanitization on every dynamic string so raw ANSI
+//! escape sequences, C0/C1 controls, bidi overrides, or invisible characters
+//! can never reach the terminal even if a caller misses a sanitization step.
 
 use std::fmt::Write;
 
@@ -8,7 +12,7 @@ use crate::explain::BreakdownKind;
 use crate::output::{OutputFormat, RenderOptions};
 use crate::risk::rules::RuleDefinition;
 use crate::risk::RiskLevel;
-use crate::sanitize::sanitize_inline;
+use crate::sanitize::{sanitize_inline, sanitize_multiline};
 use crate::AnalysisResult;
 
 struct Palette {
@@ -124,13 +128,17 @@ fn render_standard(out: &mut String, result: &AnalysisResult, p: &Palette, opts:
             let _ = writeln!(
                 out,
                 "{}{}{}",
-                p.token(&item.token, item.known),
+                p.token(&sanitize_inline(&item.token), item.known),
                 p.dim(tag),
                 p.dim(&span_str)
             );
-            let _ = writeln!(out, "  {}", item.description);
+            let _ = writeln!(out, "  {}", sanitize_inline(&item.description));
             for note in &item.notes {
-                let _ = writeln!(out, "  {}", p.dim(&format!("Note: {note}")));
+                let _ = writeln!(
+                    out,
+                    "  {}",
+                    p.dim(&format!("Note: {}", sanitize_inline(note)))
+                );
             }
             let _ = writeln!(out);
         }
@@ -149,20 +157,26 @@ fn render_standard(out: &mut String, result: &AnalysisResult, p: &Palette, opts:
                 out,
                 "[{}] {} — {}",
                 p.risk(finding.severity),
-                finding.rule_id,
-                finding.title
+                sanitize_inline(&finding.rule_id),
+                sanitize_inline(&finding.title)
             );
-            let _ = writeln!(out, "  Reason: {}", finding.explanation);
+            let _ = writeln!(out, "  Reason: {}", sanitize_inline(&finding.explanation));
             if opts.verbose || opts.check_only {
                 let _ = writeln!(
                     out,
                     "  Span: {}..{} (`{}`)",
-                    finding.span.start, finding.span.end, finding.matched_text
+                    finding.span.start,
+                    finding.span.end,
+                    sanitize_inline(&finding.matched_text)
                 );
-                let _ = writeln!(out, "  Consequences: {}", finding.consequences);
+                let _ = writeln!(
+                    out,
+                    "  Consequences: {}",
+                    sanitize_inline(&finding.consequences)
+                );
             }
             if let Some(alt) = &finding.safer_alternative {
-                let _ = writeln!(out, "  Suggested action: {alt}");
+                let _ = writeln!(out, "  Suggested action: {}", sanitize_inline(alt));
             }
         }
     }
@@ -172,7 +186,7 @@ fn render_standard(out: &mut String, result: &AnalysisResult, p: &Palette, opts:
         let _ = writeln!(out, "{}", p.heading("Platform notes (macOS / Linux)"));
         for note in &result.explanation.platform_notes {
             let bullet = if is_plain { "-" } else { "*" };
-            let _ = writeln!(out, "  {bullet} {note}");
+            let _ = writeln!(out, "  {bullet} {}", sanitize_inline(note));
         }
     }
 
@@ -186,7 +200,9 @@ fn render_standard(out: &mut String, result: &AnalysisResult, p: &Palette, opts:
                 "{}",
                 p.dim(&format!(
                     "Provider: {} ({}) | {}",
-                    expl.provider, expl.model, expl.untrusted_notice
+                    sanitize_inline(&expl.provider),
+                    sanitize_inline(&expl.model),
+                    sanitize_inline(&expl.untrusted_notice)
                 ))
             );
             if ai.redactions_applied > 0 {
@@ -199,15 +215,15 @@ fn render_standard(out: &mut String, result: &AnalysisResult, p: &Palette, opts:
                     ))
                 );
             }
-            let _ = writeln!(out, "{}", expl.text);
+            let _ = writeln!(out, "{}", sanitize_multiline(&expl.text));
         } else if let Some(fallback) = &ai.fallback_reason {
-            let _ = writeln!(out, "{}", p.dim(fallback));
+            let _ = writeln!(out, "{}", p.dim(&sanitize_inline(fallback)));
         }
     }
 
     if opts.verbose || opts.check_only || result.risk.overall >= RiskLevel::Unknown {
         let _ = writeln!(out);
-        let _ = writeln!(out, "{}", p.dim(&result.risk.disclaimer));
+        let _ = writeln!(out, "{}", p.dim(&sanitize_inline(&result.risk.disclaimer)));
     }
 }
 
@@ -224,8 +240,8 @@ fn render_compact(out: &mut String, result: &AnalysisResult, p: &Palette, opts: 
             let _ = writeln!(
                 out,
                 "  {} — {}",
-                p.token(&item.token, item.known),
-                item.description
+                p.token(&sanitize_inline(&item.token), item.known),
+                sanitize_inline(&item.description)
             );
         }
     }
@@ -234,18 +250,23 @@ fn render_compact(out: &mut String, result: &AnalysisResult, p: &Palette, opts: 
             out,
             "  [{} {}] {}",
             p.risk(finding.severity),
-            finding.rule_id,
-            finding.explanation
+            sanitize_inline(&finding.rule_id),
+            sanitize_inline(&finding.explanation)
         );
         if let Some(alt) = &finding.safer_alternative {
-            let _ = writeln!(out, "    -> {alt}");
+            let _ = writeln!(out, "    -> {}", sanitize_inline(alt));
         }
     }
     if let Some(ai) = &result.ai {
         if let Some(expl) = &ai.explanation {
-            let _ = writeln!(out, "  [AI/{} untrusted] {}", expl.provider, expl.text);
+            let _ = writeln!(
+                out,
+                "  [AI/{} untrusted] {}",
+                sanitize_inline(&expl.provider),
+                sanitize_inline(&expl.text)
+            );
         } else if let Some(reason) = &ai.fallback_reason {
-            let _ = writeln!(out, "  [AI fallback] {reason}");
+            let _ = writeln!(out, "  [AI fallback] {}", sanitize_inline(reason));
         }
     }
 }
@@ -264,10 +285,10 @@ pub fn render_rules_list(rules: &[RuleDefinition], opts: RenderOptions) -> Strin
         let _ = writeln!(
             out,
             "{:<8} {:<10} {} ({})",
-            rule.id,
+            sanitize_inline(&rule.id),
             p.risk(rule.default_severity),
-            rule.title,
-            rule.category
+            sanitize_inline(&rule.title),
+            sanitize_inline(&rule.category)
         );
     }
 
@@ -287,21 +308,26 @@ pub fn render_rule_detail(rule: &RuleDefinition, opts: RenderOptions) -> String 
     let p = Palette::new(opts.color);
     let mut out = String::new();
 
-    let _ = writeln!(out, "{} — {}", p.brand(&rule.id), rule.title);
+    let _ = writeln!(
+        out,
+        "{} — {}",
+        p.brand(&sanitize_inline(&rule.id)),
+        sanitize_inline(&rule.title)
+    );
     let _ = writeln!(out, "Severity: {}", p.risk(rule.default_severity));
-    let _ = writeln!(out, "Category: {}", rule.category);
+    let _ = writeln!(out, "Category: {}", sanitize_inline(&rule.category));
     let _ = writeln!(out);
     let _ = writeln!(out, "Description:");
-    let _ = writeln!(out, "  {}", rule.description);
+    let _ = writeln!(out, "  {}", sanitize_inline(&rule.description));
     let _ = writeln!(out);
     let _ = writeln!(out, "Rationale:");
-    let _ = writeln!(out, "  {}", rule.rationale);
+    let _ = writeln!(out, "  {}", sanitize_inline(&rule.rationale));
     let _ = writeln!(out);
     let _ = writeln!(out, "Possible consequences:");
-    let _ = writeln!(out, "  {}", rule.consequences);
+    let _ = writeln!(out, "  {}", sanitize_inline(&rule.consequences));
     let _ = writeln!(out);
     let _ = writeln!(out, "Suggested safer alternative:");
-    let _ = writeln!(out, "  {}", rule.safer_alternative);
+    let _ = writeln!(out, "  {}", sanitize_inline(&rule.safer_alternative));
     if !rule.examples.is_empty() {
         let _ = writeln!(out);
         let _ = writeln!(out, "Examples:");
@@ -311,7 +337,7 @@ pub fn render_rule_detail(rule: &RuleDefinition, opts: RenderOptions) -> String 
     }
     let _ = writeln!(out);
     let _ = writeln!(out, "Limitations:");
-    let _ = writeln!(out, "  {}", rule.limitations);
+    let _ = writeln!(out, "  {}", sanitize_inline(&rule.limitations));
 
     out
 }

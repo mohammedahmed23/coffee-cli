@@ -1,9 +1,11 @@
 use coffee::ai::redact::redact_secrets;
 use coffee::analyze_command;
 use coffee::config::Config;
+use coffee::output::text::render_analysis;
+use coffee::output::{OutputFormat, RenderOptions};
 use coffee::parser::{parse, ParseError, DEFAULT_MAX_INPUT_BYTES};
 use coffee::risk::RiskLevel;
-use coffee::sanitize::{is_bidi_control, sanitize_inline, sanitize_multiline};
+use coffee::sanitize::{is_bidi_control, is_dangerous_char, sanitize_inline, sanitize_multiline};
 use proptest::prelude::*;
 
 proptest! {
@@ -12,6 +14,32 @@ proptest! {
         let cfg = Config::default();
         let _ = parse(&s);
         let _ = analyze_command(&s, &cfg, false);
+    }
+
+    #[test]
+    fn plain_rendered_output_contains_no_dangerous_control_or_invisible_chars(
+        s in "[\\x00-\\x7f\\u{0080}-\\u{009f}\\u{200b}-\\u{200f}\\u{202a}-\\u{202e}\\u{2060}-\\u{2069}\\u{feff}]{0,128}"
+    ) {
+        let cfg = Config::default();
+        if let Ok((_script, res)) = analyze_command(&s, &cfg, false) {
+            let rendered = render_analysis(
+                &res,
+                RenderOptions {
+                    format: OutputFormat::Plain,
+                    color: false,
+                    verbose: true,
+                    check_only: false,
+                },
+            );
+            for ch in rendered.chars() {
+                prop_assert!(
+                    !is_dangerous_char(ch, true),
+                    "dangerous char U+{:04X} leaked into plain output for input {:?}",
+                    ch as u32,
+                    s
+                );
+            }
+        }
     }
 
     #[test]

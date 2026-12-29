@@ -88,6 +88,73 @@ fn cli_check_and_fail_on_threshold() {
         .args(["check", "--fail-on", "high", "ls -la /tmp"])
         .assert()
         .success();
+
+    // Unknown / unanalyzed commands must fail `--fail-on high` by default...
+    coffee_cmd(&cfg)
+        .args(["check", "--fail-on", "high", "./unknown_script.sh"])
+        .assert()
+        .code(2);
+
+    coffee_cmd(&cfg)
+        .args(["check", "--fail-on", "high", "if :; then rm -rf /usr; fi"])
+        .assert()
+        .code(2);
+
+    // ...and pass only when `--allow-unknown` is explicitly specified (for UNKNOWN, not HIGH/CRITICAL).
+    coffee_cmd(&cfg)
+        .args([
+            "check",
+            "--fail-on",
+            "high",
+            "--allow-unknown",
+            "./unknown_script.sh",
+        ])
+        .assert()
+        .success();
+
+    // Even with `--allow-unknown`, commands containing HIGH/CRITICAL inside unsupported syntax still fail!
+    coffee_cmd(&cfg)
+        .args([
+            "check",
+            "--fail-on",
+            "high",
+            "--allow-unknown",
+            "if :; then rm -rf /usr; fi",
+        ])
+        .assert()
+        .code(2);
+}
+
+#[test]
+fn config_path_and_reset_recover_from_corrupted_config_file() {
+    let dir = TempDir::new().unwrap();
+    let cfg = dir.path().join("config.toml");
+    std::fs::write(&cfg, "this is [[[ not valid toml !!!\n").unwrap();
+
+    // Normal commands fail cleanly on invalid config...
+    coffee_cmd(&cfg)
+        .args(["explain", "ls -la"])
+        .assert()
+        .failure();
+
+    // ...but `config path` and `config reset` still work to recover!
+    coffee_cmd(&cfg)
+        .args(["config", "path"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("config.toml"));
+
+    coffee_cmd(&cfg)
+        .args(["config", "reset"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Reset configuration"));
+
+    // After reset, normal commands succeed again.
+    coffee_cmd(&cfg)
+        .args(["explain", "ls -la"])
+        .assert()
+        .success();
 }
 
 #[test]

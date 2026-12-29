@@ -1,4 +1,7 @@
 //! Stable, versioned JSON serialization for automation and CI integration.
+//!
+//! All string fields in the emitted JSON are sanitized against terminal control
+//! sequences, bidirectional overrides, and invisible spoofing characters.
 
 use serde::Serialize;
 
@@ -7,7 +10,7 @@ use crate::explain::Explanation;
 use crate::parser::ast::UnsupportedNotice;
 use crate::risk::rules::RuleDefinition;
 use crate::risk::RiskReport;
-use crate::sanitize::sanitize_inline;
+use crate::sanitize::{sanitize_inline, sanitize_multiline};
 use crate::AnalysisResult;
 
 pub const JSON_SCHEMA_VERSION: &str = "1";
@@ -29,7 +32,8 @@ struct JsonParseStatus<'a> {
     unsupported_constructs: &'a [UnsupportedNotice],
 }
 
-/// Serializes an `AnalysisResult` into stable pretty-printed JSON.
+/// Serializes an `AnalysisResult` into stable pretty-printed JSON with all
+/// string values sanitized against control/bidi/invisible character injection.
 pub fn render_analysis_json(result: &AnalysisResult) -> Result<String, serde_json::Error> {
     let envelope = JsonAnalysisEnvelope {
         schema_version: JSON_SCHEMA_VERSION,
@@ -42,7 +46,9 @@ pub fn render_analysis_json(result: &AnalysisResult) -> Result<String, serde_jso
         risk: &result.risk,
         ai: result.ai.as_ref(),
     };
-    serde_json::to_string_pretty(&envelope)
+    let mut val = serde_json::to_value(&envelope)?;
+    sanitize_json_value(&mut val, false);
+    serde_json::to_string_pretty(&val)
 }
 
 #[derive(Debug, Serialize)]
@@ -52,12 +58,40 @@ struct JsonRulesEnvelope<'a> {
 }
 
 pub fn render_rules_json(rules: &[RuleDefinition]) -> Result<String, serde_json::Error> {
-    serde_json::to_string_pretty(&JsonRulesEnvelope {
+    let mut val = serde_json::to_value(JsonRulesEnvelope {
         schema_version: JSON_SCHEMA_VERSION,
         rules,
-    })
+    })?;
+    sanitize_json_value(&mut val, false);
+    serde_json::to_string_pretty(&val)
 }
 
 pub fn render_rule_json(rule: &RuleDefinition) -> Result<String, serde_json::Error> {
-    serde_json::to_string_pretty(rule)
+    let mut val = serde_json::to_value(rule)?;
+    sanitize_json_value(&mut val, false);
+    serde_json::to_string_pretty(&val)
+}
+
+fn sanitize_json_value(value: &mut serde_json::Value, allow_newlines: bool) {
+    match value {
+        serde_json::Value::String(s) => {
+            *s = if allow_newlines {
+                sanitize_multiline(s)
+            } else {
+                sanitize_inline(s)
+            };
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                sanitize_json_value(item, allow_newlines);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (k, v) in map {
+                let multiline = k == "text";
+                sanitize_json_value(v, multiline);
+            }
+        }
+        _ => {}
+    }
 }

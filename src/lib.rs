@@ -9,9 +9,11 @@ pub mod cli;
 pub mod config;
 pub mod execution;
 pub mod explain;
+pub mod invocation;
 pub mod knowledge;
 pub mod output;
 pub mod parser;
+pub mod paste;
 pub mod risk;
 pub mod sanitize;
 

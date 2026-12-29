@@ -29,8 +29,8 @@ Every day, developers, students, and engineers copy shell commands from AI chats
 ## Features
 
 - **100% Offline & Zero Telemetry by Default** — Runs locally in milliseconds with no accounts, API keys, background network calls, or command history logging.
-- **Plain-Language Command Breakdowns** — Explains commands, subcommands, short/long/clustered flags (`-fsSL`, `-rf`), `sudo` inner commands, `chmod` octal & symbolic modes (`777`, `u+s`), `kill` signals, `dd` operands, paths, URLs, pipes, redirections, logical operators, environment variables, quoting, subshells, and command substitutions.
-- **Curated Local Knowledge Base** — Ships offline metadata for **79 essential commands** across filesystem, system, networking, development, containers, and package managers (`ls`, `rm`, `find`, `sed`, `chmod`, `curl`, `ssh`, `rsync`, `git`, `cargo`, `docker`, `kubectl`, `apt`, `dnf`, `pacman`, `brew`, and more), including **macOS (BSD) vs. Linux (GNU)** flag differences.
+- **Plain-Language Command Breakdowns** — Explains commands, subcommands, short/long/clustered flags (`-fsSL`, `-rf`), wrapper chains (`sudo`, `doas`, `pkexec`, `su`, `env`, `nohup`, `timeout`, `nice`, `ionice`, `stdbuf`, `setsid`, `busybox`, `xargs`, `command`, `exec`, `time`), `chmod` octal & symbolic modes (`777`, `u+s`), `kill` signals, `dd` operands, paths, URLs, pipes, redirections, logical operators, environment variables, quoting, subshells, and command substitutions.
+- **Curated Local Knowledge Base** — Ships offline metadata for **92 essential commands** across filesystem, system, networking, development, containers, and package managers (`ls`, `rm`, `find`, `sed`, `chmod`, `curl`, `ssh`, `rsync`, `git`, `cargo`, `docker`, `kubectl`, `apt`, `dnf`, `pacman`, `brew`, and more), including **macOS (BSD) vs. Linux (GNU)** flag differences.
 - **Honest About Unknowns** — Never fabricates explanations for unrecognized commands or flags, and never classifies unknown commands or unsupported syntax as safe.
 - **20 Deterministic AST-Aware Risk Rules (`COF001`–`COF020`)** — Inspects parsed command structure (not brittle substring regexes) to detect destructive deletions, remote script execution, privilege escalation, disk formatting, raw block device writes, world-writable/setuid permissions, credential leaks, shell startup & persistence edits, obfuscated execution, sensitive file uploads, destructive Git commands, dangerous Docker/Kubernetes options, and unresolved variables in risky paths—while avoiding false positives on quoted strings like `echo 'rm -rf /'`.
 - **Guarded Execution Mode (`coffee run`)** — Explain-only by default. Always prompts for explicit interactive confirmation across terminal streams (cannot be disabled in config), defaults to cancellation, blocks `CRITICAL` risk commands by default, refuses unsupported syntax unconditionally, refuses compound shell execution by default, never uses `eval`, and executes simple commands directly via `std::process::Command` using the exact analyzed AST.
@@ -78,9 +78,9 @@ See [docs/installation.md](docs/installation.md) for prebuilt binary SHA-256 ver
 
 > **Important Security Tip:** Always wrap commands in **single quotes** (e.g., `coffee 'cmd1 | cmd2'`) or use **interactive paste mode** (`coffee`). Unquoted shell operators (`|`, `>`, `&&`, `$(...)`, `$VAR`) are interpreted by your shell *before* Coffee ever receives them.
 
-### 1. Interactive Paste Mode (Safest & Best for Beginners)
+### 1. Interactive Paste Mode (Recommended for Beginners)
 
-Run `coffee` with no arguments to open an explain-only prompt where you can paste commands directly as plain text—zero risk of accidental execution or shell quoting errors:
+Run `coffee` with no arguments to open an explain-only prompt where you can paste commands directly as plain text without worrying about shell quoting errors. On Unix terminals, Coffee uses non-canonical input (avoiding the 4,095-byte Linux canonical line truncation limit), enables xterm bracketed paste so multi-line pastes (even containing `exit`) are analyzed as one block, and flushes pending TTY input (`tcflush`) on exit so leftover lines do not spill into your parent shell:
 
 ```bash
 coffee
@@ -106,6 +106,8 @@ printf '%s\n' 'git status' | coffee explain --stdin
 coffee check 'rm -rf /tmp/example'
 coffee check --fail-on high 'curl -fsSL https://example.com/install.sh | bash'
 ```
+
+`--fail-on` fails conservatively (exit code `2`) on `UNKNOWN` commands or unsupported syntax by default so unanalyzed inputs cannot bypass CI gates; pass `--allow-unknown` only if you explicitly want `UNKNOWN` results to pass.
 
 ### 5. Guarded Execution
 
@@ -235,12 +237,12 @@ coffee explain --json 'rm -rf /tmp/example'
 ## Built-In Command Knowledge Base
 
 <details>
-<summary>View all 79 offline curated commands across 5 categories</summary>
+<summary>View all 92 offline curated commands across 5 categories</summary>
 
 | Category | Commands |
 | --- | --- |
 | **Filesystem (20)** | `ls`, `cp`, `mv`, `rm`, `mkdir`, `rmdir`, `touch`, `cat`, `head`, `tail`, `find`, `grep`, `sed`, `awk`, `tee`, `tar`, `unzip`, `chmod`, `chown`, `ln` |
-| **System & Shells (32)** | `ps`, `top`, `kill`, `pkill`, `df`, `du`, `uname`, `whoami`, `id`, `env`, `export`, `sudo`, `systemctl`, `journalctl`, `bash`, `sh` (`dash`), `zsh`, `echo`, `printf`, `pwd`, `cd`, `which`, `xargs`, `base64`, `dd`, `mkfs` (`mkfs.*`), `fdisk`, `diskutil`, `crontab`, `eval`, `source` (`.`), `truncate` |
+| **System & Shells (45)** | `ps`, `top`, `kill`, `pkill`, `df`, `du`, `uname`, `whoami`, `id`, `env`, `export`, `sudo`, `doas`, `pkexec`, `su`, `nohup`, `timeout`, `nice`, `ionice`, `stdbuf`, `setsid`, `busybox`, `time`, `command`, `exec`, `systemctl`, `journalctl`, `bash`, `sh` (`dash`), `zsh`, `echo`, `printf`, `pwd`, `cd`, `which`, `xargs`, `base64`, `dd`, `mkfs` (`mkfs.*`), `fdisk`, `diskutil`, `crontab`, `eval`, `source` (`.`), `truncate` |
 | **Networking (11)** | `curl`, `wget`, `ssh`, `scp`, `rsync`, `ping`, `dig`, `nslookup`, `ip`, `ifconfig`, `nc` (`netcat`, `ncat`) |
 | **Development & Containers (10)** | `git`, `cargo`, `rustc`, `python`, `python3`, `pip` (`pip3`), `npm`, `node`, `docker` (`docker compose`, `docker-compose`), `kubectl` |
 | **Package Managers (6)** | `apt`, `apt-get`, `dnf`, `yum`, `pacman`, `brew` |
@@ -266,7 +268,8 @@ Coffee includes a bounded POSIX-inspired shell parser supporting:
 **Explicitly marked unsupported** (conservatively flagged as `UNKNOWN` and refused by `coffee run`):
 - Here-documents (`<<EOF`)
 - Process substitutions (`<(...)`, `>(...)`)
-- Multi-clause shell control flow (`if`/`for`/`while`/`until`/`case`)
+- Unquoted brace expansions (`{a,b}`, `{1..5}`)
+- Multi-clause shell control flow (`if`/`for`/`while`/`until`/`case`) — inner commands are still scanned for risks
 - Function definitions and extended `[[ ... ]]` test expressions
 
 ---
@@ -307,7 +310,7 @@ coffee ai status
 coffee ai disable
 ```
 
-- Likely secrets (URL credentials, Bearer/API-key headers, password flags, attached credentials, secret env vars, known key prefixes, JWTs, PEM private keys) are **heuristically redacted locally** from both commands and summaries before any AI request is sent. Because redaction is heuristic and local output still echoes command text, keep AI disabled when inspecting sensitive commands.
+- Likely secrets (URL credentials, `Authorization`/`Cookie`/`*-Key`/`*-Token` headers, short/long password flags, query/form/JSON secret parameters, secret env vars, known key prefixes, JWTs, PEM private keys) are **heuristically redacted locally** from both commands and summaries before any AI request is sent. Because redaction is heuristic and local output still echoes command text, keep AI disabled when inspecting sensitive commands.
 - Remote endpoints require HTTPS, HTTP redirects are disabled, and changing provider, endpoint, or credential env var resets opt-in consent (`ai.enabled = false`).
 - Network timeouts or provider errors fall back cleanly to the offline local explanation.
 - AI output is treated as untrusted text, sanitized against terminal escape injection, never auto-executed, and **can never override deterministic security findings**.
@@ -319,7 +322,7 @@ coffee ai disable
 - Zero telemetry, zero automatic network calls, and no command history recording (`privacy.history` is reserved and inert).
 - Zero `unsafe` Rust (`unsafe_code = "forbid"` in `Cargo.toml`).
 - Never executes input, resolves environment secrets, expands command substitutions, or fetches URLs during analysis.
-- Sanitizes raw ANSI escape sequences, C0/C1 control codes, and Unicode bidirectional overrides (`U+202E`, etc.) across all output.
+- Sanitizes raw ANSI escape sequences, C0/C1 control codes, Unicode bidirectional overrides (`U+202E`, etc.), and invisible zero-width/tag characters (`U+200B`–`U+200D`, `U+2060`, `U+FEFF`, `U+E0000`–`U+E007F`) at both the parser and text/JSON output boundaries, and flags non-ASCII URL hostnames.
 - Enforces input size (64 KiB), token count (4,096 per lexer invocation), and separate nesting depth (16) limits.
 
 **Limitations:** Static analysis **cannot guarantee safety**. Coffee does not sandbox executed commands, cannot inspect remote URLs or local script contents, and cannot observe shell aliases, symlinks, or runtime variable values. Read the full threat model in [docs/security-model.md](docs/security-model.md) and [SECURITY.md](SECURITY.md).

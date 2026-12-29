@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # Weekly dependency security audit even when no commits are pushed.
+    - cron: '0 6 * * 1'
 
 permissions:
   contents: read
@@ -15,13 +18,15 @@ env:
 jobs:
   fmt-and-lint:
     name: Format & Clippy
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Clippy (default offline features)
@@ -31,32 +36,38 @@ jobs:
 
   msrv:
     name: MSRV Check (Rust 1.88)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.88
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.88"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Check compilation on declared MSRV
         run: cargo check --all-targets --all-features --locked
 
   test-and-build:
     name: Test & Release Build (${{ matrix.os }})
+    if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Test (default offline build)
         run: cargo test --locked
       - name: Test (all features)
         run: cargo test --locked --all-features
       - name: Build release binary (default offline build)
         run: cargo build --release --locked
-      - name: Unix confirmation and offline transport tests
+      - name: Unix confirmation, paste safety, and offline transport tests
         run: python3 tests/unix_smoke.py target/release/coffee
       - name: Smoke test offline release binary
         run: |
@@ -65,14 +76,33 @@ jobs:
           ./target/release/coffee rules list > /dev/null
       - name: Build release binary (with optional AI feature)
         run: cargo build --release --locked --features ai
-      - name: Unix confirmation and loopback AI transport tests
+      - name: Unix confirmation, paste safety, and loopback AI transport tests
         run: python3 tests/unix_smoke.py target/release/coffee --ai
+
+  fuzz-smoke:
+    name: Fuzz & Property Stress Smoke
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: High-iteration property tests
+        env:
+          PROPTEST_CASES: "2000"
+        run: cargo test --locked --test property_tests
+      - name: Install cargo-fuzz
+        run: cargo install --locked cargo-fuzz
+      - name: Short libFuzzer run (fuzz_parser)
+        run: cargo +nightly fuzz run fuzz_parser -- -max_total_time=20
 
   audit:
     name: Dependency Security Audit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: rustsec/audit-check@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: rustsec/audit-check@69366f33c96575abad1ee0dba8212993eecbe998 # v2.0.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}

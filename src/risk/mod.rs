@@ -5,6 +5,7 @@
 //! secrets, expanding command substitutions, or fetching URLs.
 
 pub mod engine;
+pub mod paths;
 pub mod rules;
 
 use std::fmt;

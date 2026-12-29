@@ -24,7 +24,7 @@ These options work before or after any subcommand:
 coffee
 ```
 
-Opens an interactive explain-only prompt on a terminal where you can paste shell commands verbatim without worrying about shell quoting or accidental execution. Type `exit`, `quit`, `:q`, or press `Ctrl-D` to exit.
+Opens an interactive explain-only prompt on a terminal where you can paste shell commands verbatim without worrying about shell quoting errors. On Unix terminals, Coffee uses non-canonical input (avoiding the 4,095-byte Linux canonical line buffer limit), enables xterm bracketed paste when supported so multi-line pastes containing `exit` are analyzed as a single block, and discards pending TTY input (`tcflush`) on exit so leftover lines do not spill into the parent shell. Type `exit`, `quit`, `:q`, or press `Ctrl-D` to exit.
 
 ### Shorthand Explain
 
@@ -53,7 +53,8 @@ coffee check --fail-on high 'curl -fsSL https://example.com/install.sh | bash'
 
 Runs deterministic offline security risk analysis without executing the command.
 
-- `--fail-on <LEVEL>`: Exit with code `2` when overall risk is `>= LEVEL` (`info`, `low`, `unknown`, `medium`, `high`, `critical`). Useful in CI checks or pre-commit hooks.
+- `--fail-on <LEVEL>`: Exit with code `2` when overall risk is `>= LEVEL` (`info`, `low`, `unknown`, `medium`, `high`, `critical`). By default, `UNKNOWN` commands and unsupported syntax also fail the check conservatively so unanalyzed inputs do not silently pass CI gates.
+- `--allow-unknown`: Allow `UNKNOWN` risk results to pass when `--fail-on` is set above `UNKNOWN` (commands that still trigger `HIGH`/`CRITICAL` findings inside unsupported syntax remain blocked).
 
 ### `coffee run`
 
@@ -75,10 +76,10 @@ coffee run --allow-shell '<compound-command>'
 
 ```bash
 coffee config                        # Print active config path and effective TOML
-coffee config path                   # Print active config file path
+coffee config path                   # Print active config file path (works even if config is corrupted)
 coffee config get <key>              # Read one value
 coffee config set <key> <value>      # Validate and persist one value
-coffee config reset                  # Restore secure defaults
+coffee config reset                  # Restore secure defaults (works even if config is corrupted)
 ```
 
 Supported keys:

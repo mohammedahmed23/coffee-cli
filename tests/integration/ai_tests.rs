@@ -263,3 +263,45 @@ fn redacts_attached_and_escaped_credentials() {
         assert!(!redact_secrets(sample).redacted.contains("FIXTURE"));
     }
 }
+
+#[test]
+fn redacts_common_cli_query_form_json_and_header_secrets() {
+    let samples = [
+        "mysql -u root -pSECRET_MYSQL_PASS",
+        "sudo mysql -u root -pSECRET_MYSQL_PASS",
+        "sshpass -p SECRET_SSH_PASS ssh user@host",
+        "sshpass -pSECRET_SSH_PASS ssh user@host",
+        "docker login -u alice -p SECRET_DOCKER_PASS registry.example.com",
+        "DB_PASS=SECRET_DB_PASS psql -h localhost",
+        "MYSQL_PWD=SECRET_MYSQL_PWD mysql -u root",
+        "curl 'https://api.example.com/v1?api_key=SECRET_QUERY_KEY&page=1'",
+        "curl -d 'user=alice&password=SECRET_FORM_PASS' https://api.example.com/login",
+        r#"curl -d '{"user":"alice","password":"SECRET_JSON_PASS"}' https://api.example.com/login"#,
+        "curl -H 'Authorization: ApiKey SECRET_API_KEY' https://api.example.com",
+        "curl -H 'Cookie: session=SECRET_COOKIE_VAL; theme=dark' https://api.example.com",
+        "oauth-cli --client-secret SECRET_CLIENT_SECRET --scope read",
+        "oauth-cli --access-token=SECRET_ACCESS_TOKEN list",
+    ];
+
+    for cmd in samples {
+        let res = redact_secrets(cmd);
+        assert!(
+            !res.redacted.contains("SECRET_"),
+            "secret leaked in redacted output for `{cmd}`: `{}`",
+            res.redacted
+        );
+        assert!(
+            res.redaction_count >= 1,
+            "expected redaction_count >= 1 for `{cmd}`, got `{}`",
+            res.redacted
+        );
+    }
+
+    // Ensure `docker run -p 8080:80` port mapping is NOT falsely redacted as a password.
+    let docker_run = redact_secrets("docker run -p 8080:80 nginx");
+    assert!(
+        docker_run.redacted.contains("8080:80"),
+        "port publish flag should not be redacted: {}",
+        docker_run.redacted
+    );
+}

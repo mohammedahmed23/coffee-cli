@@ -279,17 +279,55 @@ impl Parser<'_> {
             ));
         }
 
-        // Control-flow reserved words (`if`, `for`, `while`, `until`, `case`, `function`, etc.)
+        // Control-flow reserved words (`if`, `for`, `while`, `until`, `case`, `function`, etc.).
+        // Always record an unsupported notice so execution is refused and UNKNOWN is preserved,
+        // while still parsing any command that follows clause keywords (`if`, `then`, `elif`,
+        // `else`, `while`, `until`, `do`) so dangerous commands inside control flow are analyzed!
         if let TokenKind::Word(w) = &tok.kind {
             if let Some(val) = w.static_value() {
                 if !w.has_quoting() && CONTROL_FLOW_KEYWORDS.contains(&val.as_str()) {
-                    return Ok(self.consume_unsupported_clause(
-                        "control_flow",
-                        &format!(
-                            "Shell control-flow keyword `{val}` starts a compound script construct that Coffee does not fully evaluate statically."
-                        ),
-                        stop,
-                    ));
+                    let kw_span = tok.span;
+                    let reason = format!(
+                        "Shell control-flow keyword `{val}` starts a compound script construct that Coffee does not fully evaluate statically."
+                    );
+                    if matches!(
+                        val.as_str(),
+                        "if" | "then" | "elif" | "else" | "while" | "until" | "do"
+                    ) {
+                        self.unsupported.push(UnsupportedNotice {
+                            construct: "control_flow".to_string(),
+                            reason,
+                            span: kw_span,
+                        });
+                        self.pos += 1;
+                        // If a real command follows immediately (e.g., `then rm -rf /usr`),
+                        // parse it so downstream risk analysis still inspects it!
+                        if !self.at_stop(stop)
+                            && !matches!(
+                                self.peek().map(|t| &t.kind),
+                                Some(
+                                    TokenKind::Pipe
+                                        | TokenKind::PipeBoth
+                                        | TokenKind::And
+                                        | TokenKind::Or
+                                        | TokenKind::Semi
+                                        | TokenKind::DoubleSemi
+                                        | TokenKind::Background
+                                        | TokenKind::Newline
+                                        | TokenKind::Comment(_)
+                                )
+                            )
+                        {
+                            return self.parse_command(stop);
+                        }
+                        return Ok(CommandNode::Unsupported {
+                            construct: "control_flow".to_string(),
+                            raw: val,
+                            reason: "Control-flow keyword.".to_string(),
+                            span: kw_span,
+                        });
+                    }
+                    return Ok(self.consume_unsupported_clause("control_flow", &reason, stop));
                 }
             }
         }
@@ -689,7 +727,7 @@ fn collect_word_unsupported(word: &Word, out: &mut Vec<UnsupportedNotice>) {
             } => {
                 out.push(UnsupportedNotice {
                     construct: kind.clone(),
-                    reason: reason.clone(),
+                    reason: crate::sanitize::sanitize_inline(reason),
                     span: *span,
                 });
             }
@@ -699,10 +737,11 @@ fn collect_word_unsupported(word: &Word, out: &mut Vec<UnsupportedNotice>) {
                 span,
                 ..
             } => {
+                let safe_raw = crate::sanitize::sanitize_inline(raw);
                 out.push(UnsupportedNotice {
                     construct: "unparsed_command_substitution".to_string(),
                     reason: format!(
-                        "Could not fully parse command substitution `{raw}`; its runtime effects are opaque."
+                        "Could not fully parse command substitution `{safe_raw}`; its runtime effects are opaque."
                     ),
                     span: *span,
                 });

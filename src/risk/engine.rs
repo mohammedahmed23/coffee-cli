@@ -2,124 +2,50 @@
 
 use std::collections::HashSet;
 
-use crate::explain::analyzer::{is_raw_block_device, unwrap_sudo_index};
+use crate::explain::analyzer::is_raw_block_device;
 use crate::explain::Explanation;
+use crate::invocation::{resolve_invocation, NormalizedArgs};
 use crate::knowledge::{basename, KnowledgeBase};
 use crate::parser::ast::{
-    CommandNode, ParsedScript, Pipeline, Redirect, SimpleCommand, Span, Word, WordPart,
+    CommandNode, ParsedScript, Pipeline, Redirect, RedirectKind, SimpleCommand, Span, Word,
+    WordPart,
 };
 use crate::parser::{parse_with_limits, ParserLimits};
+use crate::risk::paths::{
+    is_broad_deletion_path, is_env_file_path, is_high_severity_sensitive_path,
+    is_net_pseudo_device, is_persistence_path, is_sensitive_path, is_shell_startup_file,
+    is_system_path, normalize_path,
+};
 use crate::risk::rules::find_rule;
 use crate::risk::{RiskFinding, RiskLevel, RiskReport, STATIC_ANALYSIS_DISCLAIMER};
-use crate::sanitize::{contains_suspicious_controls, sanitize_inline};
+use crate::sanitize::{contains_suspicious_controls, sanitize_inline, url_has_non_ascii_host};
 
-const SHELL_INTERPRETERS: &[&str] = &[
-    "sh", "bash", "zsh", "dash", "ksh", "fish", "ash", "python", "python3", "perl", "ruby", "node",
-    "php",
-];
+const SHELL_ONLY_INTERPRETERS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "fish", "ash"];
+
+const SCRIPTING_INTERPRETERS: &[&str] = &["python", "python3", "perl", "ruby", "node", "php"];
 
 const DOWNLOAD_TOOLS: &[&str] = &["curl", "wget", "fetch"];
 
-const PRIVILEGE_WRAPPERS: &[&str] = &["sudo", "su", "doas", "pkexec"];
-
-const BROAD_DELETION_PATHS: &[&str] = &[
-    "/",
-    "/*",
-    "/.",
-    "/..",
-    "~",
-    "~/",
-    "$HOME",
-    "${HOME}",
-    "$HOME/",
-    "${HOME}/",
-    ".",
-    "./",
-    "..",
-    "../",
-    "*",
-    "/etc",
-    "/usr",
-    "/var",
-    "/bin",
-    "/sbin",
-    "/lib",
-    "/lib64",
-    "/boot",
-    "/dev",
-    "/proc",
-    "/sys",
-    "/root",
-    "/home",
-    "/Users",
-    "/System",
-    "/Library",
-    "/Applications",
-];
-
-const SYSTEM_DIRS: &[&str] = &[
-    "/etc/",
-    "/boot/",
-    "/usr/",
-    "/bin/",
-    "/sbin/",
-    "/lib/",
-    "/System/",
-    "/Library/",
-    "/var/spool/",
-];
-
-const SHELL_STARTUP_FILES: &[&str] = &[
-    ".bashrc",
-    ".bash_profile",
-    ".bash_login",
-    ".zshrc",
-    ".zprofile",
-    ".zshenv",
-    ".zlogin",
-    ".profile",
-    "/etc/profile",
-    "/etc/bash.bashrc",
-    "/etc/bashrc",
-    "/etc/zshrc",
-    "/etc/zprofile",
-];
-
-const PERSISTENCE_PATH_MARKERS: &[&str] = &[
-    "/etc/cron",
-    "/var/spool/cron",
-    "LaunchAgents",
-    "LaunchDaemons",
-    "/etc/systemd/system",
-    "authorized_keys",
-    "/etc/init.d/",
-    "/etc/rc.local",
-];
-
-const SENSITIVE_PATH_MARKERS: &[&str] = &[
-    "/etc/shadow",
-    "/etc/gshadow",
-    "/etc/sudoers",
-    "/etc/passwd",
-    "/etc/master.passwd",
-    "/.ssh/id_",
-    ".ssh/id_",
-    "/.ssh/authorized_keys",
-    ".ssh/authorized_keys",
-    "/.aws/credentials",
-    ".aws/credentials",
-    "/.kube/config",
-    ".kube/config",
-    "/.gnupg/",
-    ".gnupg/",
-    "/.netrc",
-    ".netrc",
-    "/.npmrc",
-    "/.pypirc",
-    "/proc/self/environ",
-    "id_rsa",
-    "id_ed25519",
-    "id_ecdsa",
+const DANGEROUS_ENV_OVERRIDES: &[&str] = &[
+    "PATH",
+    "BASH_ENV",
+    "ENV",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "LD_AUDIT",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "GIT_SSH_COMMAND",
+    "GIT_EXEC_PATH",
+    "NODE_OPTIONS",
+    "PERL5LIB",
+    "PERL5OPT",
+    "PYTHONSTARTUP",
+    "PYTHONPATH",
+    "RUBYOPT",
+    "IFS",
+    "PROMPT_COMMAND",
+    "ZDOTDIR",
 ];
 
 const DESTRUCTIVE_COMMANDS_FOR_VARS: &[&str] = &[
@@ -149,16 +75,17 @@ fn analyze_at_depth(
         findings: Vec::new(),
         offset: 0,
         seen_keys: HashSet::new(),
+        downloaded_files: HashSet::new(),
         any_state_change: false,
         inline_script_depth,
     };
 
-    // Flag suspicious hidden terminal escape sequences or Unicode bidi overrides.
+    // Flag suspicious hidden terminal escape sequences, bidi overrides, or invisible spoof chars.
     if contains_suspicious_controls(input) {
         ctx.push_finding(
             "COF020",
             RiskLevel::High,
-            "Input contains raw terminal control characters or Unicode bidirectional override characters that can visually disguise what the command actually does.",
+            "Input contains raw terminal control characters, invisible formatting characters, or Unicode bidirectional override characters that can visually disguise what the command actually does.",
             Span::new(0, input.len()),
             Some("Inspect the raw bytes or retype the command manually without hidden control characters."),
         );
@@ -203,7 +130,7 @@ fn analyze_at_depth(
                 &format!(
                     "Unsupported shell construct `{}`: {}",
                     sanitize_inline(&notice.construct),
-                    notice.reason
+                    sanitize_inline(&notice.reason)
                 ),
                 notice.span,
                 None,
@@ -254,6 +181,7 @@ struct RiskCtx<'a> {
     kb: &'a KnowledgeBase,
     findings: Vec<RiskFinding>,
     seen_keys: HashSet<(String, usize, usize, String)>,
+    downloaded_files: HashSet<String>,
     any_state_change: bool,
     inline_script_depth: usize,
     offset: usize,
@@ -269,11 +197,12 @@ impl RiskCtx<'_> {
         override_alternative: Option<&str>,
     ) {
         let span = Span::new(span.start + self.offset, span.end + self.offset);
+        let safe_explanation = sanitize_inline(explanation);
         let dedup_key = (
             rule_id.to_string(),
             span.start,
             span.end,
-            explanation.to_string(),
+            safe_explanation.clone(),
         );
         if !self.seen_keys.insert(dedup_key) {
             return;
@@ -286,7 +215,7 @@ impl RiskCtx<'_> {
             |r| r.consequences.clone(),
         );
         let safer_alternative = override_alternative
-            .map(ToString::to_string)
+            .map(sanitize_inline)
             .or_else(|| catalog.map(|r| r.safer_alternative.clone()));
 
         let matched_raw = span.slice(self.input);
@@ -296,7 +225,7 @@ impl RiskCtx<'_> {
             rule_id: rule_id.to_string(),
             severity,
             title,
-            explanation: explanation.to_string(),
+            explanation: safe_explanation,
             span,
             matched_text,
             consequences,
@@ -312,7 +241,7 @@ impl RiskCtx<'_> {
                 &format!(
                     "Unsupported shell construct `{}`: {}",
                     sanitize_inline(&notice.construct),
-                    notice.reason
+                    sanitize_inline(&notice.reason)
                 ),
                 notice.span,
                 None,
@@ -324,7 +253,7 @@ impl RiskCtx<'_> {
     }
 
     fn visit_pipeline(&mut self, pipeline: &Pipeline) {
-        // Cross-stage pipeline security checks (e.g., `curl ... | bash`, `base64 -d | sh`, `cat /etc/shadow | nc ...`).
+        // Cross-stage pipeline security checks (including subshells, groups, and wrappers).
         self.check_pipeline_patterns(pipeline);
 
         for node in &pipeline.commands {
@@ -343,7 +272,7 @@ impl RiskCtx<'_> {
             } => {
                 self.visit_script(body);
                 for redir in redirects {
-                    self.check_redirect(redir);
+                    self.check_redirect(redir, None);
                 }
             }
             CommandNode::Unsupported {
@@ -355,7 +284,11 @@ impl RiskCtx<'_> {
                 self.push_finding(
                     "COF020",
                     RiskLevel::Unknown,
-                    &format!("Unsupported syntax `{construct}`: {reason}"),
+                    &format!(
+                        "Unsupported syntax `{}`: {}",
+                        sanitize_inline(construct),
+                        sanitize_inline(reason)
+                    ),
                     *span,
                     None,
                 );
@@ -372,155 +305,155 @@ impl RiskCtx<'_> {
         let mut saw_decoder = false;
         let mut saw_sensitive_read = false;
         let mut saw_env_dump = false;
+        let mut literal_echo_payload: Option<String> = None;
 
-        for node in &pipeline.commands {
-            let CommandNode::Simple(simple) = node else {
-                continue;
-            };
-            let Some((cmd_name, args, via_sudo)) = effective_command(&simple.words) else {
-                continue;
-            };
+        for (stage_idx, node) in pipeline.commands.iter().enumerate() {
+            let mut stage_cmds = Vec::new();
+            collect_node_simple_commands(node, &mut stage_cmds);
 
-            // Remote download stage (`curl`, `wget`).
-            if DOWNLOAD_TOOLS.contains(&cmd_name.as_str()) {
-                saw_downloader = true;
-            }
-
-            // Decoding / obfuscation stage (`base64 -d`/`-D`/`--decode`, `xxd -r`, `rev`).
-            if (cmd_name == "base64"
-                && args
-                    .iter()
-                    .any(|w| matches!(w.display_value().as_str(), "-d" | "-D" | "--decode")))
-                || (cmd_name == "xxd" && args.iter().any(|w| w.display_value() == "-r"))
-            {
-                saw_decoder = true;
-            }
-
-            // Reading sensitive file or dumping environment.
-            if matches!(cmd_name.as_str(), "cat" | "head" | "tail" | "less" | "more")
-                && args.iter().any(|w| is_sensitive_path(&w.display_value()))
-            {
-                saw_sensitive_read = true;
-            }
-            if matches!(cmd_name.as_str(), "env" | "printenv" | "set") && args.is_empty() {
-                saw_env_dump = true;
-            }
-
-            // Sink 1: Remote script execution (`curl ... | bash`, `wget ... | sudo sh`).
-            let is_shell_sink = SHELL_INTERPRETERS.contains(&cmd_name.as_str())
-                || cmd_name == "eval"
-                || (cmd_name == "xargs"
-                    && args
-                        .iter()
-                        .any(|w| SHELL_INTERPRETERS.contains(&basename(&w.display_value()))));
-
-            if saw_downloader && is_shell_sink {
-                let sev = if via_sudo {
-                    RiskLevel::Critical
-                } else {
-                    RiskLevel::High
+            for simple in stage_cmds {
+                let resolved = resolve_invocation(&simple.words);
+                let Some(prog_word) = resolved.target_words.first() else {
+                    continue;
                 };
-                let msg = if via_sudo {
-                    "This command downloads remote content and pipes it directly into a privileged shell interpreter (`sudo`) without letting you inspect it first."
-                } else {
-                    "This command executes a remote script without first allowing the user to inspect it."
-                };
-                self.push_finding(
-                    "COF003",
-                    sev,
-                    msg,
-                    pipeline.span,
-                    Some("Download the script and inspect its contents before executing it."),
-                );
-            }
+                if prog_word.has_variables() || prog_word.has_command_substitution() {
+                    continue;
+                }
+                let prog_raw = prog_word.display_value();
+                let cmd_name = basename(&prog_raw).to_string();
+                let args = &resolved.target_words[1..];
+                let via_priv = resolved.via_privilege;
 
-            // Sink 2: Encoded/obfuscated execution (`... | base64 -d | bash`).
-            if saw_decoder && is_shell_sink {
-                let sev = if via_sudo {
-                    RiskLevel::Critical
-                } else {
-                    RiskLevel::High
-                };
-                self.push_finding(
-                    "COF013",
-                    sev,
-                    "Decodes obfuscated/Base64 data and pipes it directly into a shell or interpreter for execution.",
-                    pipeline.span,
-                    Some("Decode the payload to standard output first (without piping to a shell) so you can read what it does."),
-                );
-            }
+                // Stage produces a remote download (`curl`, `wget`, `fetch`).
+                if DOWNLOAD_TOOLS.contains(&cmd_name.as_str()) {
+                    saw_downloader = true;
+                }
 
-            // Sink 3: Exfiltrating sensitive data or env vars over the network (`cat ~/.ssh/id_rsa | nc ...`, `env | curl ...`).
-            let is_network_sink = matches!(
-                cmd_name.as_str(),
-                "nc" | "netcat" | "ncat" | "curl" | "wget" | "ssh"
-            );
-            if (saw_sensitive_read || saw_env_dump) && is_network_sink {
-                self.push_finding(
-                    "COF014",
-                    RiskLevel::Critical,
-                    "Pipes sensitive local files or environment variables directly into a network transmission tool.",
-                    pipeline.span,
-                    Some("Avoid sending environment variables or sensitive files over network streams."),
-                );
-            }
+                // Stage produces decoded/obfuscated bytes (`base64 -d/-D/--decode`, `xxd -r`).
+                if (cmd_name == "base64" && {
+                    let parsed = NormalizedArgs::parse("base64", args, self.kb, None);
+                    parsed.has_flag(Some('d'), Some("decode")) || parsed.has_short('D')
+                }) || (cmd_name == "xxd" && {
+                    let parsed = NormalizedArgs::parse("xxd", args, self.kb, None);
+                    parsed.has_short('r')
+                }) {
+                    saw_decoder = true;
+                }
 
-            // Sink 4: `... | tee /etc/...` or `... | tee ~/.bashrc`
-            if cmd_name == "tee" {
-                let appends = args
-                    .iter()
-                    .any(|w| matches!(w.display_value().as_str(), "-a" | "--append"));
-                for arg in args {
-                    let p = arg.display_value();
-                    if p.starts_with('-') {
-                        continue;
+                // Stage produces a literal script via `echo` or `printf`.
+                if stage_idx == 0 && matches!(cmd_name.as_str(), "echo" | "printf") {
+                    if let Some(payload) = extract_literal_echo_payload(&cmd_name, args) {
+                        literal_echo_payload = Some(payload);
                     }
-                    if is_shell_startup_file(&p) {
+                }
+
+                // Stage reads a sensitive file or dumps environment.
+                if matches!(cmd_name.as_str(), "cat" | "head" | "tail" | "less" | "more")
+                    && args.iter().any(|w| {
+                        let v = w.display_value();
+                        !v.starts_with('-') && (is_sensitive_path(&v) || is_env_file_path(&v))
+                    })
+                {
+                    saw_sensitive_read = true;
+                }
+                if matches!(cmd_name.as_str(), "env" | "printenv" | "set")
+                    && args.is_empty()
+                    && resolved.wrappers.is_empty()
+                {
+                    saw_env_dump = true;
+                }
+
+                // Only later pipeline stages can act as stdin sinks.
+                if stage_idx == 0 {
+                    continue;
+                }
+
+                let is_shell_sink = is_stdin_script_sink(&cmd_name, args, self.kb);
+
+                if is_shell_sink {
+                    if saw_downloader {
+                        let sev = if via_priv {
+                            RiskLevel::Critical
+                        } else {
+                            RiskLevel::High
+                        };
+                        let msg = if via_priv {
+                            "This command downloads remote content and pipes it directly into a privileged shell interpreter without letting you inspect it first."
+                        } else {
+                            "This command executes a remote script without first allowing the user to inspect it."
+                        };
                         self.push_finding(
-                            "COF011",
-                            RiskLevel::High,
-                            &format!(
-                                "Writes piped content to shell startup file `{}`.",
-                                sanitize_inline(&p)
+                            "COF003",
+                            sev,
+                            msg,
+                            pipeline.span,
+                            Some(
+                                "Download the script and inspect its contents before executing it.",
                             ),
-                            simple.span,
-                            None,
                         );
+                    } else if saw_decoder {
+                        let sev = if via_priv {
+                            RiskLevel::Critical
+                        } else {
+                            RiskLevel::High
+                        };
+                        self.push_finding(
+                            "COF013",
+                            sev,
+                            "Decodes obfuscated/Base64 data and pipes it directly into a shell or interpreter for execution.",
+                            pipeline.span,
+                            Some("Decode the payload to standard output first (without piping to a shell) so you can read what it does."),
+                        );
+                    } else {
+                        // Even without curl/base64, piping into a shell executes streamed commands!
+                        let sev = if via_priv {
+                            RiskLevel::Critical
+                        } else {
+                            RiskLevel::High
+                        };
+                        self.push_finding(
+                            "COF017",
+                            sev,
+                            &format!(
+                                "Pipes standard output directly into `{}` for execution.",
+                                sanitize_inline(&cmd_name)
+                            ),
+                            pipeline.span,
+                            Some("Inspect the piped output first before sending it to a shell interpreter."),
+                        );
+                        if let Some(ref payload) = literal_echo_payload {
+                            self.analyze_inline_shell_text(
+                                payload,
+                                &format!("Piped into `{cmd_name}`"),
+                                pipeline.span,
+                                via_priv,
+                            );
+                        }
                     }
-                    if is_persistence_path(&p) {
-                        self.push_finding(
-                            "COF012",
-                            RiskLevel::High,
-                            &format!(
-                                "Writes piped content to persistence path `{}`.",
-                                sanitize_inline(&p)
-                            ),
-                            simple.span,
-                            None,
-                        );
-                    }
-                    if is_raw_block_device(&p) {
-                        self.push_finding(
-                            "COF006",
-                            RiskLevel::Critical,
-                            &format!(
-                                "Writes raw data to block device `{}` via `tee`.",
-                                sanitize_inline(&p)
-                            ),
-                            simple.span,
-                            None,
-                        );
-                    } else if !appends && is_system_path(&p) {
-                        self.push_finding(
-                            "COF007",
-                            RiskLevel::High,
-                            &format!(
-                                "Overwrites system file `{}` via `tee` without `-a`.",
-                                sanitize_inline(&p)
-                            ),
-                            simple.span,
-                            None,
-                        );
+                }
+
+                // Exfiltrating sensitive data or env vars over the network (`cat ~/.ssh/id_rsa | nc ...`, `env | curl ...`).
+                let is_network_sink = matches!(
+                    cmd_name.as_str(),
+                    "nc" | "netcat" | "ncat" | "curl" | "wget" | "ssh"
+                );
+                if (saw_sensitive_read || saw_env_dump) && is_network_sink {
+                    self.push_finding(
+                        "COF014",
+                        RiskLevel::Critical,
+                        "Pipes sensitive local files or environment variables directly into a network transmission tool.",
+                        pipeline.span,
+                        Some("Avoid sending environment variables or sensitive files over network streams."),
+                    );
+                }
+
+                // `... | tee /etc/...` or `... | tee ~/.bashrc`
+                if cmd_name == "tee" {
+                    let parsed = NormalizedArgs::parse("tee", args, self.kb, None);
+                    let appends = parsed.has_flag(Some('a'), Some("append"));
+                    for arg in parsed.positionals {
+                        let p = arg.display_value();
+                        self.check_write_target_path(&p, simple.span, "tee", !appends);
                     }
                 }
             }
@@ -528,93 +461,87 @@ impl RiskCtx<'_> {
     }
 
     fn visit_simple(&mut self, simple: &SimpleCommand) {
-        // Check assignments for inline secrets and embedded command substitutions.
+        // Check prefix/standalone environment assignments.
         for assign in &simple.assignments {
             self.any_state_change = true;
-            if matches!(
-                assign.name.as_str(),
-                "PATH"
-                    | "BASH_ENV"
-                    | "ENV"
-                    | "LD_PRELOAD"
-                    | "LD_LIBRARY_PATH"
-                    | "DYLD_INSERT_LIBRARIES"
-                    | "DYLD_LIBRARY_PATH"
-            ) {
-                self.push_finding(
-                    "COF017",
-                    RiskLevel::High,
-                    "This environment override can change which executable or code runs.",
-                    assign.span,
-                    None,
-                );
-            }
-            if looks_like_secret_var_name(&assign.name)
-                && !assign.value.display_value().is_empty()
-                && !assign.value.has_variables()
-            {
-                self.push_finding(
-                    "COF010",
-                    RiskLevel::High,
-                    &format!(
-                        "Assigns a literal credential/secret value to `{}` directly on the command line.",
-                        sanitize_inline(&assign.name)
-                    ),
-                    assign.span,
-                    None,
-                );
-            }
+            self.check_env_assignment(
+                &assign.name,
+                &assign.value.display_value(),
+                assign.value.has_variables(),
+                assign.span,
+            );
             self.visit_word_embedded(&assign.value);
         }
 
-        // Check redirections.
-        for redir in &simple.redirects {
-            self.check_redirect(redir);
-        }
-
-        // Visit embedded command substitutions in all words.
+        // Visit embedded command substitutions and process substitutions in all words.
         for word in &simple.words {
             self.visit_word_embedded(word);
+            self.check_url_homograph(word);
         }
 
-        let Some(first_word) = simple.words.first() else {
-            return;
-        };
+        // Resolve wrappers (`sudo`, `doas`, `pkexec`, `su`, `env`, `nohup`, `timeout`, `xargs`, etc.).
+        let resolved = resolve_invocation(&simple.words);
 
-        // Check for dynamic command name (`$CMD arg` or `$(...) arg`).
-        if first_word.has_variables() || first_word.has_command_substitution() {
+        // Determine effective program name for redirect context (e.g., `nc < ~/.ssh/id_rsa` or `bash <<< ...`).
+        let effective_prog = resolved
+            .target_words
+            .first()
+            .filter(|w| !w.has_variables() && !w.has_command_substitution())
+            .map(|w| basename(&w.display_value()).to_string());
+
+        // Check redirections (including `>& file`, `/dev/tcp/`, `< sensitive`, and `<<<` into shell).
+        for redir in &simple.redirects {
+            self.check_redirect(redir, effective_prog.as_deref());
+            if redir.kind == RedirectKind::HereString {
+                if let Some(ref p) = effective_prog {
+                    if SHELL_ONLY_INTERPRETERS.contains(&p.as_str()) {
+                        self.check_shell_herestring(
+                            p,
+                            &redir.target,
+                            simple.span,
+                            resolved.via_privilege,
+                        );
+                    }
+                }
+            }
+        }
+
+        if simple.words.is_empty() {
+            return;
+        }
+
+        // Inspect environment assignments discovered inside wrappers (e.g., `sudo FOO=1`, `env LD_PRELOAD=...`).
+        for env_ov in &resolved.env_assignments {
             self.any_state_change = true;
-            self.push_finding(
-                "COF018",
-                RiskLevel::High,
-                &format!(
-                    "The executable name `{}` depends on an unresolved variable or command substitution.",
-                    sanitize_inline(&first_word.raw)
-                ),
-                first_word.span,
-                None,
+            self.check_env_assignment(
+                &env_ov.name,
+                &env_ov.value,
+                env_ov.word.has_variables(),
+                env_ov.word.span,
             );
-            return;
         }
 
-        let raw_prog = first_word.display_value();
-        let prog = basename(&raw_prog);
-
-        // Privilege escalation wrapper (`sudo`, `su`, `doas`, `pkexec`).
-        let mut via_sudo = false;
-        let mut cmd_slice = simple.words.as_slice();
-        if PRIVILEGE_WRAPPERS.contains(&prog) {
-            via_sudo = true;
+        // Emit privilege escalation finding when any privilege wrapper was used.
+        if resolved.via_privilege {
             self.any_state_change = true;
-            let is_root_shell = (prog == "sudo"
-                && simple.arg_words().iter().any(|w| {
-                    matches!(
-                        w.display_value().as_str(),
-                        "-i" | "-s" | "--login" | "--shell"
-                    )
-                }))
-                || prog == "su";
-            let sev = if is_root_shell {
+            let priv_wrapper_name: String = resolved
+                .wrappers
+                .iter()
+                .find(|w| w.is_privilege)
+                .map(|w| w.name.clone())
+                .or_else(|| {
+                    resolved
+                        .target_words
+                        .first()
+                        .map(|w| basename(&w.display_value()).to_string())
+                })
+                .unwrap_or_else(|| "sudo".to_string());
+            let priv_span = resolved
+                .wrappers
+                .iter()
+                .find(|w| w.is_privilege)
+                .map_or(simple.span, |w| w.span);
+            let sev = if resolved.privilege_shell {
                 RiskLevel::High
             } else {
                 RiskLevel::Medium
@@ -624,100 +551,219 @@ impl RiskCtx<'_> {
                 sev,
                 &format!(
                     "Runs command with elevated privileges via `{}`.",
-                    sanitize_inline(prog)
+                    sanitize_inline(&priv_wrapper_name)
                 ),
-                first_word.span,
+                priv_span,
                 None,
             );
-
-            if prog == "sudo" {
-                while let Some(idx) = unwrap_sudo_index(cmd_slice) {
-                    cmd_slice = &cmd_slice[idx..];
-                }
-                if cmd_slice.len() == simple.words.len() {
-                    return;
-                }
-            } else {
-                return;
-            }
         }
 
-        if cmd_slice.is_empty() {
+        // If a wrapper had unparseable/ambiguous arguments, guarantee at least UNKNOWN.
+        if resolved.uncertain {
+            self.push_finding(
+                "COF019",
+                RiskLevel::Unknown,
+                "Wrapper command uses options whose effect on argument parsing cannot be determined statically.",
+                simple.span,
+                None,
+            );
+        }
+
+        // Handle `su -c '...'` inline script under elevated privileges.
+        if let Some(su_script) = resolved.su_inline_script {
+            if let Some(lit) = su_script.static_value() {
+                self.analyze_inline_shell_text(&lit, "Inside `su -c`", simple.span, true);
+            } else {
+                self.push_finding(
+                    "COF017",
+                    RiskLevel::Critical,
+                    "`su -c` executes a dynamically constructed command string with elevated privileges.",
+                    simple.span,
+                    None,
+                );
+            }
             return;
         }
 
-        let inner_prog_word = &cmd_slice[0];
-        if inner_prog_word.has_variables() || inner_prog_word.has_command_substitution() {
+        // Check `xargs` specific risk when wrapping a shell or `rm`.
+        if resolved.via_xargs {
             self.any_state_change = true;
-            let rule = if inner_prog_word.has_command_substitution() {
+            if let Some(target_prog) = resolved.target_words.first() {
+                let target_val = target_prog.display_value();
+                let target_base = basename(&target_val);
+                if SHELL_ONLY_INTERPRETERS.contains(&target_base)
+                    || SCRIPTING_INTERPRETERS.contains(&target_base)
+                {
+                    self.push_finding(
+                        "COF017",
+                        if resolved.via_privilege {
+                            RiskLevel::Critical
+                        } else {
+                            RiskLevel::High
+                        },
+                        "`xargs` invokes a shell or interpreter on streamed input items, which can lead to command injection.",
+                        simple.span,
+                        Some("Pass arguments directly to a safe command with `xargs -0` instead of invoking a shell."),
+                    );
+                } else if target_base == "rm" {
+                    self.push_finding(
+                        "COF002",
+                        RiskLevel::High,
+                        "`xargs rm` deletes every path received on standard input.",
+                        simple.span,
+                        Some("Preview piped items with `xargs echo` before passing them to `rm`."),
+                    );
+                }
+            }
+        }
+
+        self.analyze_target_words(
+            resolved.target_words,
+            simple.span,
+            resolved.via_privilege,
+            !resolved.wrappers.is_empty(),
+        );
+    }
+
+    fn analyze_target_words(
+        &mut self,
+        target_words: &[Word],
+        span: Span,
+        via_privilege: bool,
+        unwrapped_from_wrapper: bool,
+    ) {
+        let Some(prog_word) = target_words.first() else {
+            return;
+        };
+
+        // Check for dynamic command name (`$CMD arg` or `$(...) arg`).
+        if prog_word.has_variables() || prog_word.has_command_substitution() {
+            self.any_state_change = true;
+            let sev = if via_privilege {
+                RiskLevel::Critical
+            } else {
+                RiskLevel::High
+            };
+            let rule = if prog_word.has_command_substitution() {
                 "COF017"
             } else {
                 "COF018"
             };
             self.push_finding(
                 rule,
-                RiskLevel::Critical,
-                "Invokes an unresolved variable or command substitution under elevated privileges.",
-                simple.span,
+                sev,
+                &format!(
+                    "The executable name `{}` depends on an unresolved variable or command substitution.",
+                    sanitize_inline(&prog_word.raw)
+                ),
+                prog_word.span,
                 None,
             );
             return;
         }
 
-        let inner_prog = basename(&inner_prog_word.display_value()).to_string();
-        let args = &cmd_slice[1..];
+        let raw_prog = prog_word.display_value();
+        let inner_prog = basename(&raw_prog).to_string();
+        let args = &target_words[1..];
+
+        // Check if executing a file previously downloaded in the same command (`curl -o i.sh ... && ./i.sh`).
+        let norm_prog = normalize_path(&raw_prog);
+        if self.downloaded_files.contains(&norm_prog) || self.downloaded_files.contains(&inner_prog)
+        {
+            self.push_finding(
+                "COF003",
+                if via_privilege {
+                    RiskLevel::Critical
+                } else {
+                    RiskLevel::High
+                },
+                &format!(
+                    "Executes `{}` immediately after downloading it from a remote URL without inspection.",
+                    sanitize_inline(&raw_prog)
+                ),
+                span,
+                Some("Inspect the downloaded file before making it executable or running it."),
+            );
+        }
+
+        // Flag unknown commands even when nested inside wrappers / `find -exec` / inline scripts.
+        if self.kb.lookup(&raw_prog).is_none()
+            || (raw_prog.contains('/')
+                && !matches!(
+                    raw_prog.rsplit_once('/'),
+                    Some(("/bin" | "/usr/bin" | "/sbin" | "/usr/sbin", _))
+                ))
+        {
+            self.push_finding(
+                "COF019",
+                RiskLevel::Unknown,
+                &format!(
+                    "Command `{}` is not a standard known binary in Coffee's local database.",
+                    sanitize_inline(&raw_prog)
+                ),
+                prog_word.span,
+                None,
+            );
+        }
 
         // Determine if command mutates state (for INFO vs LOW baseline).
-        if !is_read_only_invocation(&inner_prog, args, self.kb) {
+        // `env` is read-only ONLY when it launches nothing and has no env assignments.
+        let read_only = if inner_prog == "env" && (unwrapped_from_wrapper || !args.is_empty()) {
+            false
+        } else {
+            is_read_only_invocation(&inner_prog, args, self.kb)
+        };
+        if !read_only {
             self.any_state_change = true;
         }
 
-        // Check inline credentials across arguments (context-aware: skip pure search patterns in grep).
+        // Check inline credentials across arguments (skip pure search patterns in grep).
         if inner_prog != "grep" {
             self.check_inline_credentials(&inner_prog, args);
         }
 
         // Dispatch command-specific AST checks.
         match inner_prog.as_str() {
-            "rm" => self.check_rm(args, simple.span, via_sudo),
-            "find" => self.check_find(args, simple.span, via_sudo),
-            "rsync" => self.check_rsync(args, simple.span),
-            "chmod" => self.check_chmod(args, simple.span, via_sudo),
-            "chown" => self.check_chown(args, simple.span, via_sudo),
-            "dd" => self.check_dd(args, simple.span),
+            "rm" => self.check_rm(args, span, via_privilege),
+            "find" => self.check_find(args, span, via_privilege),
+            "rsync" => self.check_rsync(args, span),
+            "chmod" => self.check_chmod(args, span, via_privilege),
+            "chown" => self.check_chown(args, span, via_privilege),
+            "dd" => self.check_dd(args, span),
             "fdisk" | "parted" | "gdisk" | "sfdisk" | "wipefs" => {
-                self.check_disk_tool(&inner_prog, args, simple.span);
+                self.check_disk_tool(&inner_prog, args, span);
             }
-            "diskutil" => self.check_diskutil(args, simple.span),
+            "diskutil" => self.check_diskutil(args, span),
             "mkfs" => self.push_finding(
                 "COF005",
                 RiskLevel::Critical,
                 "Formats a disk or partition with a new filesystem, erasing existing data.",
-                simple.span,
+                span,
                 None,
             ),
-            "truncate" => self.check_truncate(args, simple.span),
-            "mv" | "cp" => self.check_mv_cp(&inner_prog, args, simple.span),
-            "sed" => self.check_sed(args, simple.span),
-            "curl" | "wget" => self.check_curl_wget(&inner_prog, args, simple.span),
+            "truncate" => self.check_truncate(args, span),
+            "mv" | "cp" | "ln" => self.check_file_dest_tool(&inner_prog, args, span),
+            "sed" => self.check_sed(args, span),
+            "awk" => self.check_awk(args, span),
+            "curl" | "wget" => self.check_curl_wget(&inner_prog, args, span),
+            "ssh" => self.check_ssh(args, span),
             "scp" | "nc" | "netcat" | "ncat" => {
-                self.check_network_transfer(&inner_prog, args, simple.span);
+                self.check_network_transfer(&inner_prog, args, span);
             }
-            "git" => self.check_git(args, simple.span),
-            "docker" | "docker-compose" => self.check_docker(&inner_prog, args, simple.span),
-            "kubectl" => self.check_kubectl(args, simple.span),
-            "crontab" => self.check_crontab(args, simple.span),
-            "systemctl" => self.check_systemctl(args, simple.span),
-            "eval" => self.check_eval(args, simple.span, via_sudo),
-            "source" | "." => self.check_source(args, simple.span),
-            "sh" | "bash" | "zsh" | "dash" => {
-                self.check_shell_exec(&inner_prog, args, simple.span, via_sudo);
+            "git" => self.check_git(args, span),
+            "docker" | "docker-compose" => self.check_docker(&inner_prog, args, span),
+            "kubectl" => self.check_kubectl(args, span),
+            "crontab" => self.check_crontab(args, span),
+            "systemctl" => self.check_systemctl(args, span),
+            "eval" => self.check_eval(args, span, via_privilege),
+            "source" | "." => self.check_source(args, span, via_privilege),
+            "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "ash" => {
+                self.check_shell_exec(&inner_prog, args, span, via_privilege);
             }
-            "python" | "python3" | "node" => {
-                self.check_script_inline(&inner_prog, args, simple.span);
+            "python" | "python3" | "node" | "perl" | "ruby" | "php" => {
+                self.check_script_inline(&inner_prog, args, span, via_privilege);
             }
-            "xargs" => self.check_xargs(args, simple.span),
-            "export" => self.check_export(args, simple.span),
+            "export" => self.check_export(args, span),
             p if p.starts_with("mkfs.") => self.push_finding(
                 "COF005",
                 RiskLevel::Critical,
@@ -725,13 +771,13 @@ impl RiskCtx<'_> {
                     "Formats a disk or partition using `{}`.",
                     sanitize_inline(p)
                 ),
-                simple.span,
+                span,
                 None,
             ),
             _ => {}
         }
 
-        // Check sensitive file access on file-reading / archiving / copying commands (not `echo`!).
+        // Check sensitive file access on file-reading / archiving / copying commands (not `echo`).
         if matches!(
             inner_prog.as_str(),
             "cat"
@@ -741,6 +787,7 @@ impl RiskCtx<'_> {
                 | "more"
                 | "cp"
                 | "mv"
+                | "ln"
                 | "tar"
                 | "scp"
                 | "rsync"
@@ -753,23 +800,16 @@ impl RiskCtx<'_> {
             self.check_sensitive_file_args(&inner_prog, args);
         }
 
-        // Check shell startup / persistence file modification by file-writing commands.
+        // Check shell startup / persistence file modification by file-writing/linking commands.
         if matches!(
             inner_prog.as_str(),
-            "cp" | "mv" | "rm" | "sed" | "tee" | "chmod" | "chown"
+            "cp" | "mv" | "ln" | "rm" | "sed" | "tee" | "chmod" | "chown"
         ) {
-            let mutates = inner_prog != "sed"
-                || args.iter().any(|w| {
-                    w.display_value() == "-i"
-                        || w.display_value().starts_with("-i")
-                        || w.display_value() == "--in-place"
-                });
+            let parsed = NormalizedArgs::parse(&inner_prog, args, self.kb, None);
+            let mutates = inner_prog != "sed" || parsed.has_flag(Some('i'), Some("in-place"));
             if mutates {
-                for arg in args {
+                for arg in parsed.positionals {
                     let val = arg.display_value();
-                    if val.starts_with('-') {
-                        continue;
-                    }
                     if is_shell_startup_file(&val) {
                         self.push_finding(
                             "COF011",
@@ -802,6 +842,9 @@ impl RiskCtx<'_> {
 
         // Check unresolved variables & command substitutions in destructive commands.
         if DESTRUCTIVE_COMMANDS_FOR_VARS.contains(&inner_prog.as_str()) {
+            let parsed = NormalizedArgs::parse(&inner_prog, args, self.kb, None);
+            let rm_recursive = inner_prog == "rm"
+                && (parsed.has_flag(Some('r'), Some("recursive")) || parsed.has_short('R'));
             for arg in args {
                 if arg.has_command_substitution() {
                     self.push_finding(
@@ -817,19 +860,17 @@ impl RiskCtx<'_> {
                     );
                 } else if arg.has_variables() {
                     let val = arg.display_value();
-                    // `rm -rf $VAR/` or `rm -rf ${VAR}/` is especially dangerous: if empty, becomes `/`!
                     let stripped = val
                         .trim_start_matches('$')
                         .trim_end_matches("/*")
                         .trim_end_matches('/');
-                    let expands_to_root_if_empty = inner_prog == "rm"
-                        && has_rm_recursive(args)
+                    let expands_to_root_if_empty = rm_recursive
                         && (val.ends_with('/') || val.ends_with("/*"))
                         && val.starts_with('$')
                         && !stripped.contains('/');
                     let sev = if expands_to_root_if_empty {
                         RiskLevel::Critical
-                    } else if inner_prog == "rm" && has_rm_recursive(args) {
+                    } else if rm_recursive {
                         RiskLevel::High
                     } else {
                         RiskLevel::Medium
@@ -852,81 +893,217 @@ impl RiskCtx<'_> {
         }
     }
 
+    fn check_env_assignment(&mut self, name: &str, value: &str, has_vars: bool, span: Span) {
+        if DANGEROUS_ENV_OVERRIDES.contains(&name) {
+            self.push_finding(
+                "COF017",
+                RiskLevel::High,
+                &format!(
+                    "Environment override `{}` can alter which executable, library, or code runs.",
+                    sanitize_inline(name)
+                ),
+                span,
+                None,
+            );
+        }
+        if looks_like_secret_var_name(name) && !value.is_empty() && !has_vars {
+            self.push_finding(
+                "COF010",
+                RiskLevel::High,
+                &format!(
+                    "Assigns a literal credential/secret value to `{}` directly on the command line.",
+                    sanitize_inline(name)
+                ),
+                span,
+                None,
+            );
+        }
+    }
+
+    fn check_url_homograph(&mut self, word: &Word) {
+        let val = word.display_value();
+        if url_has_non_ascii_host(&val) {
+            self.push_finding(
+                "COF020",
+                RiskLevel::High,
+                &format!(
+                    "URL `{}` contains non-ASCII characters in its hostname (possible look-alike / IDN homograph domain).",
+                    sanitize_inline(&val)
+                ),
+                word.span,
+                Some("Verify the domain's Punycode spelling before connecting or downloading."),
+            );
+        }
+    }
+
     fn visit_word_embedded(&mut self, word: &Word) {
         for part in &word.parts {
-            if let WordPart::CommandSubstitution {
-                parsed: Some(inner),
-                span,
-                backtick,
-                ..
-            } = part
-            {
-                let previous = self.offset;
-                self.offset += span.start + if *backtick { 1 } else { 2 };
-                self.visit_script(inner);
-                self.offset = previous;
+            match part {
+                WordPart::CommandSubstitution {
+                    parsed: Some(inner),
+                    span,
+                    backtick,
+                    ..
+                } => {
+                    let previous = self.offset;
+                    self.offset += span.start + if *backtick { 1 } else { 2 };
+                    self.visit_script(inner);
+                    self.offset = previous;
+                }
+                WordPart::Unsupported {
+                    kind, raw, span, ..
+                } if kind == "process_substitution" => {
+                    if let Some(inner_cmd) = strip_process_substitution(raw) {
+                        self.analyze_inline_shell_text(
+                            inner_cmd,
+                            "Inside process substitution",
+                            *span,
+                            false,
+                        );
+                    }
+                }
+                _ => {}
             }
         }
     }
 
-    fn check_redirect(&mut self, redir: &Redirect) {
+    fn check_redirect(&mut self, redir: &Redirect, prog: Option<&str>) {
         self.visit_word_embedded(&redir.target);
-        if !redir.kind.writes_to_file() {
+        let target = redir.target.display_value();
+
+        // Bash `/dev/tcp/<host>/<port>` or `/dev/udp/<host>/<port>` in ANY redirect -> CRITICAL!
+        if is_net_pseudo_device(&target) {
+            self.any_state_change = true;
+            self.push_finding(
+                "COF003",
+                RiskLevel::Critical,
+                &format!(
+                    "Redirection opens a raw network socket via `{}` (commonly used for reverse shells or data exfiltration).",
+                    sanitize_inline(&target)
+                ),
+                redir.span,
+                Some("Do not redirect shell streams to `/dev/tcp` or `/dev/udp` network sockets."),
+            );
             return;
         }
-        let target = redir.target.display_value();
-        if target == "/dev/null" {
+
+        // Input redirects (`<` or `<>`): check sensitive file access and network exfiltration!
+        if matches!(redir.kind, RedirectKind::Input | RedirectKind::InputOutput)
+            && (is_sensitive_path(&target) || is_env_file_path(&target))
+        {
+            let is_network_tool = prog
+                .is_some_and(|p| matches!(p, "nc" | "netcat" | "ncat" | "curl" | "wget" | "ssh"));
+            if is_network_tool {
+                let sev = if is_high_severity_sensitive_path(&target) {
+                    RiskLevel::Critical
+                } else {
+                    RiskLevel::High
+                };
+                self.push_finding(
+                    "COF014",
+                    sev,
+                    &format!(
+                        "Feeds sensitive file `{}` into network tool `{}` via input redirection.",
+                        sanitize_inline(&target),
+                        sanitize_inline(prog.unwrap_or("network command"))
+                    ),
+                    redir.span,
+                    Some("Do not redirect private keys, credentials, or `.env` files into network sockets."),
+                );
+            } else {
+                let sev = if is_high_severity_sensitive_path(&target) {
+                    RiskLevel::High
+                } else {
+                    RiskLevel::Medium
+                };
+                self.push_finding(
+                    "COF009",
+                    sev,
+                    &format!(
+                        "Reads sensitive credential or system file `{}` via input redirection.",
+                        sanitize_inline(&target)
+                    ),
+                    redir.span,
+                    None,
+                );
+            }
+        }
+
+        // In bash/zsh, `>& file` with no leading FD and a non-numeric target (not `-`)
+        // behaves like `&> file` (truncates and overwrites `file` with stdout + stderr).
+        let is_bash_file_dup = redir.kind == RedirectKind::DupOutput
+            && redir.fd.is_none()
+            && !is_fd_number_or_close(&target);
+
+        let writes = redir.kind.writes_to_file() || is_bash_file_dup;
+        if !writes {
+            return;
+        }
+        if normalize_path(&target) == "/dev/null" {
             return;
         }
         self.any_state_change = true;
 
-        // Writing to raw block device (`> /dev/sda`, `> /dev/disk0`).
-        if is_raw_block_device(&target) {
+        let overwrites = redir.kind.is_destructive_overwrite() || is_bash_file_dup;
+        self.check_write_target_path(&target, redir.span, redir.kind.symbol(), overwrites);
+    }
+
+    fn check_write_target_path(
+        &mut self,
+        target: &str,
+        span: Span,
+        op_label: &str,
+        overwrites: bool,
+    ) {
+        if normalize_path(target) == "/dev/null" {
+            return;
+        }
+
+        if is_raw_block_device(&normalize_path(target)) {
             self.push_finding(
                 "COF006",
                 RiskLevel::Critical,
                 &format!(
-                    "Redirects output directly to raw block device `{}`.",
-                    sanitize_inline(&target)
+                    "Writes raw data directly to block device `{}` via `{}`.",
+                    sanitize_inline(target),
+                    sanitize_inline(op_label)
                 ),
-                redir.span,
+                span,
                 None,
             );
             return;
         }
 
-        // Shell startup file modification (`>> ~/.bashrc`, `> ~/.zshrc`).
-        if is_shell_startup_file(&target) {
+        if is_shell_startup_file(target) {
             self.push_finding(
                 "COF011",
                 RiskLevel::High,
                 &format!(
-                    "Modifies shell startup file `{}` via redirection (`{}`).",
-                    sanitize_inline(&target),
-                    redir.kind.symbol()
+                    "Modifies shell startup file `{}` via `{}`.",
+                    sanitize_inline(target),
+                    sanitize_inline(op_label)
                 ),
-                redir.span,
+                span,
                 None,
             );
         }
 
-        // Persistence path modification (`>> ~/.ssh/authorized_keys`, `> /etc/cron.d/job`).
-        if is_persistence_path(&target) {
+        if is_persistence_path(target) {
             self.push_finding(
                 "COF012",
                 RiskLevel::High,
                 &format!(
-                    "Writes to persistence-related path `{}` via redirection.",
-                    sanitize_inline(&target)
+                    "Writes to persistence-related path `{}` via `{}`.",
+                    sanitize_inline(target),
+                    sanitize_inline(op_label)
                 ),
-                redir.span,
+                span,
                 None,
             );
         }
 
-        // Destructive overwrite `>` / `>|` / `&>`.
-        if redir.kind.is_destructive_overwrite() {
-            let sev = if is_system_path(&target) || is_sensitive_path(&target) {
+        if overwrites {
+            let sev = if is_system_path(target) || is_sensitive_path(target) {
                 RiskLevel::High
             } else {
                 RiskLevel::Medium
@@ -935,26 +1112,63 @@ impl RiskCtx<'_> {
                 "COF007",
                 sev,
                 &format!(
-                    "Redirection `{}` truncates and overwrites `{}` before writing new output.",
-                    redir.kind.symbol(),
-                    sanitize_inline(&target)
+                    "Operation `{}` truncates and overwrites `{}`.",
+                    sanitize_inline(op_label),
+                    sanitize_inline(target)
                 ),
-                redir.span,
+                span,
                 None,
             );
         }
     }
 
-    fn check_rm(&mut self, args: &[Word], span: Span, via_sudo: bool) {
-        let options = &args[..args
-            .iter()
-            .position(|w| w.display_value() == "--")
-            .unwrap_or(args.len())];
-        let recursive = has_rm_recursive(options);
-        let force = has_rm_force(options);
-        let no_preserve_root = options
-            .iter()
-            .any(|w| w.display_value() == "--no-preserve-root");
+    fn check_shell_herestring(&mut self, prog: &str, target: &Word, span: Span, via_priv: bool) {
+        if target.has_command_substitution() {
+            if word_contains_downloader(target) {
+                self.push_finding(
+                    "COF003",
+                    if via_priv {
+                        RiskLevel::Critical
+                    } else {
+                        RiskLevel::High
+                    },
+                    &format!(
+                        "`{prog} <<<` executes content fetched from a remote URL without inspection."
+                    ),
+                    span,
+                    Some("Download and inspect the remote script before running it."),
+                );
+            } else {
+                self.push_finding(
+                    "COF017",
+                    if via_priv {
+                        RiskLevel::Critical
+                    } else {
+                        RiskLevel::High
+                    },
+                    &format!("`{prog} <<<` executes dynamically substituted shell code."),
+                    span,
+                    None,
+                );
+            }
+        } else if let Some(lit) = target.static_value() {
+            self.analyze_inline_shell_text(&lit, &format!("Inside `{prog} <<<`"), span, via_priv);
+        } else {
+            self.push_finding(
+                "COF017",
+                RiskLevel::High,
+                &format!("`{prog} <<<` executes dynamically expanded shell input."),
+                span,
+                None,
+            );
+        }
+    }
+
+    fn check_rm(&mut self, args: &[Word], span: Span, via_priv: bool) {
+        let parsed = NormalizedArgs::parse("rm", args, self.kb, None);
+        let recursive = parsed.has_flag(Some('r'), Some("recursive")) || parsed.has_short('R');
+        let force = parsed.has_flag(Some('f'), Some("force"));
+        let no_preserve_root = parsed.has_long("no-preserve-root");
 
         if no_preserve_root {
             self.push_finding(
@@ -966,30 +1180,9 @@ impl RiskCtx<'_> {
             );
         }
 
-        let mut after_dd = false;
-        for arg in args {
+        for arg in parsed.positionals {
             let val = arg.display_value();
-            if !after_dd && val == "--" {
-                after_dd = true;
-                continue;
-            }
-            if !after_dd && val.starts_with('-') {
-                continue;
-            }
-
-            let trimmed = val.trim_end_matches('/');
-            let normalized = if trimmed.is_empty() && val.starts_with('/') {
-                "/"
-            } else {
-                val.as_str()
-            };
-
-            let is_broad = BROAD_DELETION_PATHS.contains(&normalized)
-                || BROAD_DELETION_PATHS.contains(&trimmed)
-                || normalized == "/*"
-                || normalized.starts_with("/etc")
-                || normalized.starts_with("/usr")
-                || normalized.starts_with("/System");
+            let is_broad = is_broad_deletion_path(&val);
 
             if recursive && is_broad {
                 self.push_finding(
@@ -1003,7 +1196,7 @@ impl RiskCtx<'_> {
                     None,
                 );
             } else if recursive {
-                let sev = if force || via_sudo {
+                let sev = if force || via_priv {
                     RiskLevel::High
                 } else {
                     RiskLevel::Medium
@@ -1034,49 +1227,98 @@ impl RiskCtx<'_> {
         }
     }
 
-    fn check_find(&mut self, args: &[Word], span: Span, via_sudo: bool) {
-        let has_delete = args.iter().any(|w| w.display_value() == "-delete");
-        let has_exec_rm = args.windows(2).any(|pair| {
-            matches!(pair[0].display_value().as_str(), "-exec" | "-execdir")
-                && basename(&pair[1].display_value()) == "rm"
-        });
-        if has_delete || has_exec_rm {
-            let targets_root = args
-                .first()
-                .is_some_and(|w| matches!(w.display_value().as_str(), "/" | "~" | "/etc" | "/usr"));
-            if targets_root {
+    fn check_find(&mut self, args: &[Word], span: Span, via_priv: bool) {
+        // Collect search root paths before the first predicate (`-flag`, `(`, `!`).
+        let mut roots: Vec<String> = Vec::new();
+        for arg in args {
+            let v = arg.display_value();
+            if v.starts_with('-') || v == "(" || v == "!" {
+                break;
+            }
+            roots.push(v);
+        }
+        let targets_broad_root = roots.iter().any(|r| is_broad_deletion_path(r));
+
+        // Direct `-delete` predicate.
+        if args.iter().any(|w| w.display_value() == "-delete") {
+            if targets_broad_root {
                 self.push_finding(
                     "COF001",
                     RiskLevel::Critical,
-                    "`find` recursively deletes matched files starting from a broad root/system path.",
+                    "`find -delete` recursively deletes matched files starting from a broad root/system path.",
                     span,
                     None,
                 );
             } else {
-                let sev = if via_sudo {
-                    RiskLevel::High
-                } else {
-                    RiskLevel::Medium
-                };
                 self.push_finding(
                     "COF002",
-                    sev,
-                    "`find` deletes matched files directly during traversal.",
+                    if via_priv {
+                        RiskLevel::High
+                    } else {
+                        RiskLevel::Medium
+                    },
+                    "`find -delete` deletes matched files directly during traversal.",
                     span,
-                    Some("Run the `find` command without `-delete` / `-exec rm` first to preview every matched path."),
+                    Some("Run `find` without `-delete` first to preview every matched path."),
                 );
             }
+        }
+
+        // Extract and analyze every `-exec` / `-execdir` / `-ok` / `-okdir` subcommand!
+        let mut i = 0;
+        while i < args.len() {
+            let v = args[i].display_value();
+            if matches!(v.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") {
+                let start = i + 1;
+                let mut end = start;
+                while end < args.len() {
+                    let tok = args[end].display_value();
+                    if tok == ";" || tok == "+" {
+                        break;
+                    }
+                    end += 1;
+                }
+                if start < end {
+                    let mut exec_words: Vec<Word> = args[start..end].to_vec();
+                    // Substitute `{}` placeholder with the first search root (if any) so
+                    // `find / -exec rm -rf {} +` sees `/`!
+                    if let Some(root) = roots.first() {
+                        for w in &mut exec_words {
+                            if w.display_value() == "{}" {
+                                w.raw.clone_from(root);
+                                w.parts = vec![WordPart::Literal {
+                                    value: root.clone(),
+                                    quote: crate::parser::ast::QuoteStyle::Unquoted,
+                                    span: w.span,
+                                }];
+                            }
+                        }
+                    }
+                    let inner_resolved = resolve_invocation(&exec_words);
+                    let inner_via_priv = via_priv || inner_resolved.via_privilege;
+                    self.analyze_target_words(
+                        inner_resolved.target_words,
+                        span,
+                        inner_via_priv,
+                        true,
+                    );
+                }
+                i = end + 1;
+                continue;
+            }
+            i += 1;
         }
     }
 
     fn check_rsync(&mut self, args: &[Word], span: Span) {
-        let dry_run = args.iter().any(|w| {
-            let v = w.display_value();
-            v == "--dry-run" || (v.starts_with('-') && !v.starts_with("--") && v.contains('n'))
+        let parsed = NormalizedArgs::parse("rsync", args, self.kb, None);
+        let dry_run = parsed.has_flag(Some('n'), Some("dry-run"));
+        let has_delete = parsed.flags.iter().any(|f| {
+            f.long
+                .as_deref()
+                .is_some_and(|l| l == "delete" || l.starts_with("delete-"))
         });
-        let has_delete = args
-            .iter()
-            .any(|w| w.display_value() == "--delete" || w.display_value().starts_with("--delete-"));
+
         if has_delete && !dry_run {
             self.push_finding(
                 "COF002",
@@ -1087,11 +1329,15 @@ impl RiskCtx<'_> {
             );
         }
 
-        // Check pushing sensitive files to a remote `host:path`.
-        let has_remote_dest = args
+        let has_remote_dest = parsed
+            .positionals
             .last()
             .is_some_and(|w| looks_like_remote_spec(&w.display_value()));
-        if has_remote_dest && args.iter().any(|w| is_sensitive_path(&w.display_value())) {
+        if has_remote_dest
+            && parsed.positionals.iter().any(|w| {
+                is_sensitive_path(&w.display_value()) || is_env_file_path(&w.display_value())
+            })
+        {
             self.push_finding(
                 "COF014",
                 RiskLevel::High,
@@ -1102,24 +1348,18 @@ impl RiskCtx<'_> {
         }
     }
 
-    fn check_chmod(&mut self, args: &[Word], span: Span, via_sudo: bool) {
-        let recursive = args.iter().any(|w| {
-            let v = w.display_value();
-            v == "-R" || v == "--recursive"
-        });
-        let positionals: Vec<&Word> = args
-            .iter()
-            .filter(|w| !w.display_value().starts_with('-'))
-            .collect();
-        let Some(mode_word) = positionals.first() else {
+    fn check_chmod(&mut self, args: &[Word], span: Span, via_priv: bool) {
+        let parsed = NormalizedArgs::parse("chmod", args, self.kb, None);
+        let recursive = parsed.has_flag(Some('R'), Some("recursive"));
+
+        let Some(mode_word) = parsed.positionals.first() else {
             return;
         };
         let mode = mode_word.display_value();
-        let targets = &positionals[1..];
+        let targets = &parsed.positionals[1..];
         let targets_broad = targets.iter().any(|w| {
             let p = w.display_value();
-            matches!(p.as_str(), "/" | "/etc" | "/usr" | "/var" | "~" | "$HOME")
-                || is_system_path(&p)
+            is_broad_deletion_path(&p) || is_system_path(&p)
         });
 
         let sets_suid_sgid = is_suid_or_sgid_mode(&mode);
@@ -1137,7 +1377,7 @@ impl RiskCtx<'_> {
                 Some("Avoid setting setuid/setgid bits unless strictly required and audited."),
             );
         } else if world_writable {
-            let sev = if (via_sudo || recursive) && targets_broad {
+            let sev = if (via_priv || recursive) && targets_broad {
                 RiskLevel::Critical
             } else {
                 RiskLevel::High
@@ -1164,21 +1404,15 @@ impl RiskCtx<'_> {
         }
     }
 
-    fn check_chown(&mut self, args: &[Word], span: Span, _via_sudo: bool) {
-        let recursive = args.iter().any(|w| {
-            let v = w.display_value();
-            v == "-R" || v == "--recursive"
-        });
-        let positionals: Vec<&Word> = args
-            .iter()
-            .filter(|w| !w.display_value().starts_with('-'))
-            .collect();
-        if positionals.len() < 2 {
+    fn check_chown(&mut self, args: &[Word], span: Span, _via_priv: bool) {
+        let parsed = NormalizedArgs::parse("chown", args, self.kb, None);
+        let recursive = parsed.has_flag(Some('R'), Some("recursive"));
+        if parsed.positionals.len() < 2 {
             return;
         }
-        let targets_broad = positionals[1..].iter().any(|w| {
+        let targets_broad = parsed.positionals[1..].iter().any(|w| {
             let p = w.display_value();
-            matches!(p.as_str(), "/" | "/etc" | "/usr" | "/var" | "/System") || is_system_path(&p)
+            is_broad_deletion_path(&p) || is_system_path(&p)
         });
         if recursive && targets_broad {
             self.push_finding(
@@ -1195,7 +1429,7 @@ impl RiskCtx<'_> {
         for arg in args {
             let val = arg.display_value();
             if let Some(target) = val.strip_prefix("of=") {
-                if is_raw_block_device(target) {
+                if is_raw_block_device(&normalize_path(target)) {
                     self.push_finding(
                         "COF006",
                         RiskLevel::Critical,
@@ -1206,7 +1440,7 @@ impl RiskCtx<'_> {
                         span,
                         None,
                     );
-                } else if target != "/dev/null" {
+                } else if normalize_path(target) != "/dev/null" {
                     let sev = if is_system_path(target) {
                         RiskLevel::High
                     } else {
@@ -1228,12 +1462,8 @@ impl RiskCtx<'_> {
     }
 
     fn check_disk_tool(&mut self, prog: &str, args: &[Word], span: Span) {
-        // `fdisk -l` is read-only listing; do not flag as formatting!
-        if prog == "fdisk"
-            && args
-                .iter()
-                .any(|w| matches!(w.display_value().as_str(), "-l" | "--list"))
-        {
+        let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
+        if prog == "fdisk" && parsed.has_flag(Some('l'), Some("list")) {
             return;
         }
         self.push_finding(
@@ -1272,7 +1502,11 @@ impl RiskCtx<'_> {
     }
 
     fn check_truncate(&mut self, args: &[Word], span: Span) {
-        let targets_sys = args.iter().any(|w| is_system_path(&w.display_value()));
+        let parsed = NormalizedArgs::parse("truncate", args, self.kb, None);
+        let targets_sys = parsed
+            .positionals
+            .iter()
+            .any(|w| is_system_path(&w.display_value()));
         let sev = if targets_sys {
             RiskLevel::High
         } else {
@@ -1287,19 +1521,16 @@ impl RiskCtx<'_> {
         );
     }
 
-    fn check_mv_cp(&mut self, prog: &str, args: &[Word], span: Span) {
-        let positionals: Vec<&Word> = args
-            .iter()
-            .filter(|w| !w.display_value().starts_with('-'))
-            .collect();
-        if let Some(dest) = positionals.last() {
+    fn check_file_dest_tool(&mut self, prog: &str, args: &[Word], span: Span) {
+        let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
+        if let Some(dest) = parsed.positionals.last() {
             let dest_val = dest.display_value();
             if is_system_path(&dest_val) {
                 self.push_finding(
                     "COF007",
                     RiskLevel::High,
                     &format!(
-                        "`{prog}` overwrites or replaces a system file at `{}`.",
+                        "`{prog}` overwrites or links a system file at `{}`.",
                         sanitize_inline(&dest_val)
                     ),
                     span,
@@ -1310,11 +1541,16 @@ impl RiskCtx<'_> {
     }
 
     fn check_sed(&mut self, args: &[Word], span: Span) {
-        let in_place = args.iter().any(|w| {
-            let v = w.display_value();
-            v == "-i" || v.starts_with("-i") || v == "--in-place"
-        });
-        if in_place && args.iter().any(|w| is_system_path(&w.display_value())) {
+        let parsed = NormalizedArgs::parse("sed", args, self.kb, None);
+        let in_place = parsed.has_flag(Some('i'), Some("in-place"));
+        let has_script_file = parsed.has_flag(Some('f'), Some("file"));
+
+        if in_place
+            && parsed
+                .positionals
+                .iter()
+                .any(|w| is_system_path(&w.display_value()))
+        {
             self.push_finding(
                 "COF007",
                 RiskLevel::High,
@@ -1323,36 +1559,166 @@ impl RiskCtx<'_> {
                 Some("Preview changes without `-i` first and back up the target file."),
             );
         }
+
+        // Collect all inline sed expressions (`-e` values or first positional when no `-e`/`-f`).
+        let mut scripts: Vec<(String, Span)> = parsed
+            .values(Some('e'), Some("expression"))
+            .into_iter()
+            .map(|v| (v.as_str(), v.span()))
+            .collect();
+        if scripts.is_empty() && !has_script_file {
+            if let Some(first) = parsed.positionals.first() {
+                scripts.push((first.display_value(), first.span));
+            }
+        }
+
+        for (script_text, sc_span) in scripts {
+            if sed_has_execute_command(&script_text) {
+                self.any_state_change = true;
+                self.push_finding(
+                    "COF017",
+                    RiskLevel::High,
+                    "GNU `sed` `e` command executes arbitrary shell commands during stream editing.",
+                    sc_span,
+                    Some("Avoid GNU `sed` `e` command; inspect any command separately instead."),
+                );
+            } else if sed_has_write_command(&script_text) {
+                self.any_state_change = true;
+                self.push_finding(
+                    "COF007",
+                    RiskLevel::Medium,
+                    "`sed` `w` command writes matched output directly to a file.",
+                    sc_span,
+                    None,
+                );
+            } else if !is_simple_sed_script(&script_text) {
+                self.push_finding(
+                    "COF020",
+                    RiskLevel::Unknown,
+                    "Complex inline `sed` script cannot be fully verified statically.",
+                    sc_span,
+                    None,
+                );
+            }
+        }
+    }
+
+    fn check_awk(&mut self, args: &[Word], span: Span) {
+        let parsed = NormalizedArgs::parse("awk", args, self.kb, None);
+        if parsed.has_flag(Some('f'), Some("file")) {
+            self.push_finding(
+                "COF020",
+                RiskLevel::Unknown,
+                "`awk -f` executes an external awk program whose contents were not inspected.",
+                span,
+                None,
+            );
+            return;
+        }
+        let Some(prog_word) = parsed.positionals.first() else {
+            return;
+        };
+        let prog = prog_word.display_value();
+        let lower = prog.to_ascii_lowercase();
+        if lower.contains("system(")
+            || lower.contains("system (")
+            || lower.contains("getline")
+            || prog.contains('|')
+            || prog.contains('>')
+            || lower.contains("/dev/")
+        {
+            self.any_state_change = true;
+            self.push_finding(
+                "COF017",
+                RiskLevel::High,
+                "`awk` program invokes shell execution (`system`/`getline`/pipe) or file redirection.",
+                prog_word.span,
+                Some("Review the embedded `awk` program carefully and avoid `system()` calls."),
+            );
+        } else if !is_simple_awk_program(&prog) {
+            self.push_finding(
+                "COF020",
+                RiskLevel::Unknown,
+                "Inline `awk` program cannot be fully verified as side-effect-free statically.",
+                prog_word.span,
+                None,
+            );
+        }
     }
 
     fn check_curl_wget(&mut self, prog: &str, args: &[Word], _span: Span) {
-        let mut expect_upload_target = false;
-        for arg in args {
-            let val = arg.display_value();
+        let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
 
-            // TLS verification disabled (`-k`, `--insecure`, `--no-check-certificate`).
-            if matches!(val.as_str(), "-k" | "--insecure" | "--no-check-certificate") {
-                self.push_finding(
-                    "COF003",
-                    RiskLevel::Medium,
-                    &format!(
-                        "`{prog} {val}` disables TLS certificate validation, exposing the transfer to man-in-the-middle tampering."
-                    ),
-                    arg.span,
-                    Some("Remove `-k`/`--insecure` and verify the server's TLS certificate properly."),
-                );
+        // TLS verification disabled (`-k`, `--insecure`, `--no-check-certificate`) even in clusters like `-sk`!
+        if (prog == "curl" && parsed.has_flag(Some('k'), Some("insecure")))
+            || (prog == "wget" && parsed.has_long("no-check-certificate"))
+        {
+            let flag_span = parsed
+                .flags
+                .iter()
+                .find(|f| {
+                    f.short == Some('k')
+                        || matches!(f.long.as_deref(), Some("insecure" | "no-check-certificate"))
+                })
+                .map_or(Span::new(0, 0), |f| f.word.span);
+            self.push_finding(
+                "COF003",
+                RiskLevel::Medium,
+                &format!(
+                    "`{prog}` disables TLS certificate validation, exposing the transfer to man-in-the-middle tampering."
+                ),
+                flag_span,
+                Some("Remove `-k`/`--insecure`/`--no-check-certificate` and verify the server's TLS certificate properly."),
+            );
+        }
+
+        // Output files (`curl -o <FILE>` / `-fsSLo <FILE>` / `-O`, `wget -O <FILE>`):
+        // Check target path for startup/persistence/system/device writes AND track for subsequent execution!
+        let output_vals = if prog == "curl" {
+            parsed.values(Some('o'), Some("output"))
+        } else {
+            parsed.values(Some('O'), Some("output-document"))
+        };
+        for out_val in output_vals {
+            let target = out_val.as_str();
+            if target != "-" && !target.is_empty() {
+                self.any_state_change = true;
+                self.downloaded_files.insert(normalize_path(&target));
+                self.downloaded_files.insert(basename(&target).to_string());
+                self.check_write_target_path(&target, out_val.span(), &format!("{prog} -o"), false);
             }
+        }
+        // `curl -O <url>` or `wget <url>` without `-O -`: infer default filename from URL.
+        if (prog == "curl" && parsed.has_flag(Some('O'), Some("remote-name")))
+            || (prog == "wget" && !parsed.has_flag(Some('O'), Some("output-document")))
+        {
+            for pos in &parsed.positionals {
+                if let Some(fname) = filename_from_url(&pos.display_value()) {
+                    self.downloaded_files.insert(normalize_path(fname));
+                }
+            }
+        }
 
-            if expect_upload_target {
-                expect_upload_target = false;
-                let file_ref = val.strip_prefix('@').unwrap_or(&val);
-                let is_file_upload = val.starts_with('@')
-                    || val.contains("=@")
-                    || prog == "wget"
-                    || args
-                        .iter()
-                        .any(|w| matches!(w.display_value().as_str(), "-T" | "--upload-file"));
+        // Upload / exfiltration flags (`-d`, `--data`, `--data-binary`, `--data-urlencode`, `-F`, `--form`, `-T`, `--upload-file`, `--post-file`).
+        let upload_flags: &[(&str, Option<char>, Option<&str>, bool)] = &[
+            ("data", Some('d'), Some("data"), false),
+            ("data-binary", None, Some("data-binary"), false),
+            ("data-urlencode", None, Some("data-urlencode"), false),
+            ("form", Some('F'), Some("form"), false),
+            ("upload-file", Some('T'), Some("upload-file"), true),
+            ("post-file", None, Some("post-file"), true),
+        ];
+
+        for &(_, sh, lg, always_file) in upload_flags {
+            for val in parsed.values(sh, lg) {
+                let text = val.as_str();
+                let is_file_upload = always_file || text.starts_with('@') || text.contains("=@");
                 if is_file_upload {
+                    let file_ref = text
+                        .split_once("=@")
+                        .map(|(_, rhs)| rhs)
+                        .or_else(|| text.strip_prefix('@'))
+                        .unwrap_or(&text);
                     let sensitive = is_sensitive_path(file_ref) || is_env_file_path(file_ref);
                     let sev = if sensitive {
                         RiskLevel::Critical
@@ -1364,74 +1730,58 @@ impl RiskCtx<'_> {
                         sev,
                         &format!(
                             "Uploads local file content (`{}`) to a remote endpoint using `{prog}`.",
-                            sanitize_inline(&val)
+                            sanitize_inline(&text)
                         ),
-                        arg.span,
+                        val.span(),
                         None,
                     );
-                } else if arg.has_command_substitution() {
+                } else if val.word().has_command_substitution() {
                     self.push_finding(
                         "COF014",
                         RiskLevel::High,
                         &format!(
                             "Transmits command substitution output (`{}`) over the network via `{prog}`.",
-                            sanitize_inline(&arg.raw)
+                            sanitize_inline(&val.word().raw)
                         ),
-                        arg.span,
+                        val.span(),
                         None,
                     );
                 }
-                continue;
-            }
-
-            if matches!(
-                val.as_str(),
-                "-d" | "--data"
-                    | "--data-binary"
-                    | "--data-urlencode"
-                    | "-F"
-                    | "--form"
-                    | "-T"
-                    | "--upload-file"
-                    | "--post-file"
-            ) {
-                expect_upload_target = true;
-                continue;
-            }
-
-            // Inline `--data=@.env` or `-d@.env` or `-Tfile`
-            if let Some(rhs) = val
-                .strip_prefix("--data=@")
-                .or_else(|| val.strip_prefix("--data-binary=@"))
-                .or_else(|| val.strip_prefix("-d@"))
-                .or_else(|| val.strip_prefix("--upload-file="))
-                .or_else(|| val.strip_prefix("--post-file="))
-            {
-                let sev = if is_sensitive_path(rhs) || is_env_file_path(rhs) {
-                    RiskLevel::Critical
-                } else {
-                    RiskLevel::High
-                };
-                self.push_finding(
-                    "COF014",
-                    sev,
-                    &format!(
-                        "Uploads local file `{}` over the network via `{prog}`.",
-                        sanitize_inline(rhs)
-                    ),
-                    arg.span,
-                    None,
-                );
             }
         }
     }
 
+    fn check_ssh(&mut self, args: &[Word], span: Span) {
+        let parsed = NormalizedArgs::parse("ssh", args, self.kb, None);
+        // Positionals: `[user@]host [remote_command ...]`
+        if parsed.positionals.len() >= 2 {
+            let host = parsed.positionals[0].display_value();
+            let remote_cmd = parsed.positionals[1..]
+                .iter()
+                .map(|w| w.display_value())
+                .collect::<Vec<_>>()
+                .join(" ");
+            self.analyze_inline_shell_text(
+                &remote_cmd,
+                &format!("Remote SSH command on `{}`", sanitize_inline(&host)),
+                span,
+                false,
+            );
+        }
+    }
+
     fn check_network_transfer(&mut self, prog: &str, args: &[Word], span: Span) {
+        let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
         if prog == "scp" {
-            let has_remote_dest = args
+            let has_remote_dest = parsed
+                .positionals
                 .last()
                 .is_some_and(|w| looks_like_remote_spec(&w.display_value()));
-            if has_remote_dest && args.iter().any(|w| is_sensitive_path(&w.display_value())) {
+            if has_remote_dest
+                && parsed.positionals.iter().any(|w| {
+                    is_sensitive_path(&w.display_value()) || is_env_file_path(&w.display_value())
+                })
+            {
                 self.push_finding(
                     "COF014",
                     RiskLevel::High,
@@ -1441,10 +1791,8 @@ impl RiskCtx<'_> {
                 );
             }
         } else if matches!(prog, "nc" | "netcat" | "ncat")
-            && args.iter().any(|w| {
-                let v = w.display_value();
-                v == "-e" || v == "-c" || v == "--exec" || v == "--sh-exec"
-            })
+            && (parsed.has_flag(Some('e'), Some("exec"))
+                || parsed.has_flag(Some('c'), Some("sh-exec")))
         {
             self.push_finding(
                 "COF003",
@@ -1457,7 +1805,6 @@ impl RiskCtx<'_> {
     }
 
     fn check_git(&mut self, args: &[Word], span: Span) {
-        // Locate git subcommand (skipping global options like `-C <path>`).
         let mut i = 0;
         while i < args.len() {
             let v = args[i].display_value();
@@ -1476,10 +1823,12 @@ impl RiskCtx<'_> {
         };
         let sub = sub_word.display_value();
         let sub_args = &args[i + 1..];
+        let sub_spec = self.kb.lookup("git").and_then(|s| s.find_subcommand(&sub));
+        let parsed = NormalizedArgs::parse("git", sub_args, self.kb, sub_spec);
 
         match sub.as_str() {
             "reset" => {
-                if sub_args.iter().any(|w| w.display_value() == "--hard") {
+                if parsed.has_long("hard") {
                     self.push_finding(
                         "COF015",
                         RiskLevel::High,
@@ -1490,33 +1839,29 @@ impl RiskCtx<'_> {
                 }
             }
             "push" => {
-                let has_force = sub_args
+                let has_force = parsed.has_flag(Some('f'), Some("force"));
+                let has_plus_refspec = parsed
+                    .positionals
                     .iter()
-                    .any(|w| matches!(w.display_value().as_str(), "-f" | "--force"));
-                let has_lease = sub_args
+                    .skip(1)
+                    .any(|w| w.display_value().starts_with('+'));
+                let has_lease = parsed
+                    .flags
                     .iter()
-                    .any(|w| w.display_value().starts_with("--force-with-lease"));
-                if has_force && !has_lease {
+                    .any(|f| f.long.as_deref() == Some("force-with-lease"));
+                if (has_force && !has_lease) || has_plus_refspec {
                     self.push_finding(
                         "COF015",
                         RiskLevel::High,
-                        "`git push --force` overwrites remote branch history and can destroy commits pushed by others.",
+                        "`git push` force-updates remote branch history (`-f`/`--force` or `+refspec`), potentially destroying commits pushed by others.",
                         span,
                         Some("Prefer `git push --force-with-lease` after verifying the target branch."),
                     );
                 }
             }
             "clean" => {
-                let dry_run = sub_args.iter().any(|w| {
-                    let v = w.display_value();
-                    v == "--dry-run"
-                        || (v.starts_with('-') && !v.starts_with("--") && v.contains('n'))
-                });
-                let force = sub_args.iter().any(|w| {
-                    let v = w.display_value();
-                    v == "--force"
-                        || (v.starts_with('-') && !v.starts_with("--") && v.contains('f'))
-                });
+                let dry_run = parsed.has_flag(Some('n'), Some("dry-run"));
+                let force = parsed.has_flag(Some('f'), Some("force"));
                 if force && !dry_run {
                     self.push_finding(
                         "COF015",
@@ -1528,24 +1873,25 @@ impl RiskCtx<'_> {
                 }
             }
             "checkout" => {
-                let has_force = sub_args
-                    .iter()
-                    .any(|w| matches!(w.display_value().as_str(), "-f" | "--force"));
-                let discards_all = sub_args
-                    .windows(2)
-                    .any(|pair| pair[0].display_value() == "--" && pair[1].display_value() == ".");
-                if has_force || discards_all {
+                let has_force = parsed.has_flag(Some('f'), Some("force"));
+                let creating_branch = parsed.has_short('b') || parsed.has_short('B');
+                let discards_dot = !creating_branch
+                    && parsed
+                        .positionals
+                        .iter()
+                        .any(|w| matches!(w.display_value().as_str(), "." | "./"));
+                if has_force || discards_dot {
                     self.push_finding(
                         "COF015",
                         RiskLevel::High,
-                        "`git checkout` with `--force` or `-- .` discards local uncommitted modifications.",
+                        "`git checkout` with `--force` or `.` discards local uncommitted modifications.",
                         span,
                         Some("Run `git diff` or `git stash` before discarding working tree edits."),
                     );
                 }
             }
             "branch" => {
-                if sub_args.iter().any(|w| w.display_value() == "-D") {
+                if parsed.has_short('D') {
                     self.push_finding(
                         "COF015",
                         RiskLevel::Medium,
@@ -1568,136 +1914,95 @@ impl RiskCtx<'_> {
         }
     }
 
-    fn check_docker(&mut self, _prog: &str, args: &[Word], span: Span) {
-        let mut expect_vol = false;
-        let mut expect_cap = false;
-        let mut expect_net_or_pid = false;
+    fn check_docker(&mut self, prog: &str, args: &[Word], span: Span) {
+        let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
 
-        for (idx, arg) in args.iter().enumerate() {
-            let val = arg.display_value();
+        // `--privileged` or `--privileged=true` / `--privileged=1`
+        if parsed.bool_long("privileged") == Some(true) {
+            let flag_span = parsed
+                .flags
+                .iter()
+                .find(|f| f.long.as_deref() == Some("privileged"))
+                .map_or(span, |f| f.word.span);
+            self.push_finding(
+                "COF016",
+                RiskLevel::Critical,
+                "`docker --privileged` disables container isolation and grants near-full host kernel/device access.",
+                flag_span,
+                Some("Remove `--privileged` and grant only specific, minimal capabilities if needed."),
+            );
+        }
 
-            if val == "--privileged" {
-                self.push_finding(
-                    "COF016",
-                    RiskLevel::Critical,
-                    "`docker --privileged` disables container isolation and grants near-full host kernel/device access.",
-                    arg.span,
-                    Some("Remove `--privileged` and grant only specific, minimal capabilities if needed."),
-                );
-                continue;
+        // `--pid=host`, `--net=host`, `--network=host` (both `=` and space-separated)
+        for &opt in &["pid", "net", "network"] {
+            for val in parsed.values(None, Some(opt)) {
+                if val.as_str() == "host" {
+                    self.push_finding(
+                        "COF016",
+                        RiskLevel::High,
+                        &format!("`docker --{opt}=host` shares a host namespace directly with the container."),
+                        val.span(),
+                        None,
+                    );
+                }
             }
+        }
 
-            if val == "--pid=host" || val == "--net=host" || val == "--network=host" {
+        // `--cap-add`
+        for val in parsed.values(None, Some("cap-add")) {
+            let cap = val.as_str();
+            if matches!(
+                cap.to_ascii_uppercase().as_str(),
+                "ALL" | "SYS_ADMIN" | "SYS_PTRACE" | "NET_ADMIN"
+            ) {
                 self.push_finding(
                     "COF016",
                     RiskLevel::High,
-                    &format!("`docker {val}` shares a host namespace directly with the container."),
-                    arg.span,
+                    &format!(
+                        "Grants dangerous Linux capability `{}` to the container.",
+                        sanitize_inline(&cap)
+                    ),
+                    val.span(),
                     None,
-                );
-                continue;
-            }
-
-            if let Some(cap) = val.strip_prefix("--cap-add=") {
-                if matches!(
-                    cap.to_ascii_uppercase().as_str(),
-                    "ALL" | "SYS_ADMIN" | "SYS_PTRACE" | "NET_ADMIN"
-                ) {
-                    self.push_finding(
-                        "COF016",
-                        RiskLevel::High,
-                        &format!(
-                            "Grants dangerous Linux capability `{}` to the container.",
-                            sanitize_inline(cap)
-                        ),
-                        arg.span,
-                        None,
-                    );
-                }
-                continue;
-            }
-
-            if let Some(mount) = val
-                .strip_prefix("--volume=")
-                .or_else(|| val.strip_prefix("-v="))
-            {
-                self.check_docker_mount(mount, arg.span);
-                continue;
-            }
-
-            if expect_vol {
-                expect_vol = false;
-                self.check_docker_mount(&val, arg.span);
-                continue;
-            }
-            if expect_cap {
-                expect_cap = false;
-                if matches!(
-                    val.to_ascii_uppercase().as_str(),
-                    "ALL" | "SYS_ADMIN" | "SYS_PTRACE" | "NET_ADMIN"
-                ) {
-                    self.push_finding(
-                        "COF016",
-                        RiskLevel::High,
-                        &format!(
-                            "Grants dangerous Linux capability `{}` to the container.",
-                            sanitize_inline(&val)
-                        ),
-                        arg.span,
-                        None,
-                    );
-                }
-                continue;
-            }
-            if expect_net_or_pid {
-                expect_net_or_pid = false;
-                if val == "host" {
-                    self.push_finding(
-                        "COF016",
-                        RiskLevel::High,
-                        "Shares a host namespace (`host`) directly with the container.",
-                        arg.span,
-                        None,
-                    );
-                }
-                continue;
-            }
-
-            if matches!(val.as_str(), "-v" | "--volume" | "--mount") {
-                expect_vol = true;
-            } else if val == "--cap-add" {
-                expect_cap = true;
-            } else if matches!(val.as_str(), "--pid" | "--net" | "--network") {
-                expect_net_or_pid = true;
-            }
-
-            // `docker system prune -a --volumes`
-            if val == "prune"
-                && idx > 0
-                && args[idx - 1].display_value() == "system"
-                && args
-                    .iter()
-                    .any(|w| matches!(w.display_value().as_str(), "--volumes" | "-a" | "--all"))
-            {
-                self.push_finding(
-                    "COF016",
-                    RiskLevel::High,
-                    "`docker system prune` with `-a` or `--volumes` permanently deletes unused images, containers, or data volumes.",
-                    span,
-                    Some("Inspect `docker system df` and list volumes (`docker volume ls`) before pruning."),
                 );
             }
         }
+
+        // `-v`, `--volume` (clustered `-itv /:/host`, attached `-v/:/host`, `--volume=/:/host`)
+        for val in parsed.values(Some('v'), Some("volume")) {
+            let raw = val.as_str();
+            let src = raw.split(':').next().unwrap_or(&raw);
+            self.check_docker_mount_source(src, &raw, val.span());
+        }
+
+        // `--mount type=bind,src=/,dst=/host` or `--mount=type=bind,source=/var/run/docker.sock,...`
+        for val in parsed.values(None, Some("mount")) {
+            let raw = val.as_str();
+            let src = extract_docker_mount_source(&raw).unwrap_or(&raw);
+            self.check_docker_mount_source(src, &raw, val.span());
+        }
+
+        // `docker system prune -a --volumes`
+        if parsed.positionals.len() >= 2
+            && parsed.positionals[0].display_value() == "system"
+            && parsed.positionals[1].display_value() == "prune"
+            && (parsed.has_flag(Some('a'), Some("all")) || parsed.has_long("volumes"))
+        {
+            self.push_finding(
+                "COF016",
+                RiskLevel::High,
+                "`docker system prune` with `-a` or `--volumes` permanently deletes unused images, containers, or data volumes.",
+                span,
+                Some("Inspect `docker system df` and list volumes (`docker volume ls`) before pruning."),
+            );
+        }
     }
 
-    fn check_docker_mount(&mut self, mount: &str, span: Span) {
-        let src = mount.split(':').next().unwrap_or(mount);
-        if src == "/"
-            || src == "/etc"
-            || src == "/var/run/docker.sock"
-            || mount.contains("docker.sock")
-        {
-            let sev = if src == "/" || mount.contains("docker.sock") {
+    fn check_docker_mount_source(&mut self, src: &str, full_spec: &str, span: Span) {
+        let norm = normalize_path(src);
+        let is_sock = norm.contains("docker.sock") || full_spec.contains("docker.sock");
+        if norm == "/" || is_sock || is_system_path(&norm) {
+            let sev = if norm == "/" || is_sock {
                 RiskLevel::Critical
             } else {
                 RiskLevel::High
@@ -1716,16 +2021,22 @@ impl RiskCtx<'_> {
     }
 
     fn check_kubectl(&mut self, args: &[Word], span: Span) {
-        let is_delete = args.iter().any(|w| w.display_value() == "delete");
+        let parsed = NormalizedArgs::parse("kubectl", args, self.kb, None);
+        let is_delete = parsed
+            .positionals
+            .first()
+            .is_some_and(|w| w.display_value() == "delete");
         if !is_delete {
             return;
         }
-        let broad = args.iter().any(|w| {
-            matches!(
-                w.display_value().as_str(),
-                "--all" | "-A" | "--all-namespaces" | "ns" | "namespace" | "namespaces"
-            )
-        });
+        let broad = parsed.has_long("all")
+            || parsed.has_flag(Some('A'), Some("all-namespaces"))
+            || parsed.positionals.iter().any(|w| {
+                matches!(
+                    w.display_value().as_str(),
+                    "ns" | "namespace" | "namespaces"
+                )
+            });
         if broad {
             self.push_finding(
                 "COF016",
@@ -1746,11 +2057,11 @@ impl RiskCtx<'_> {
     }
 
     fn check_crontab(&mut self, args: &[Word], span: Span) {
-        let list_only = args.iter().any(|w| w.display_value() == "-l");
-        if list_only {
+        let parsed = NormalizedArgs::parse("crontab", args, self.kb, None);
+        if parsed.has_short('l') {
             return;
         }
-        if args.iter().any(|w| w.display_value() == "-r") {
+        if parsed.has_short('r') {
             self.push_finding(
                 "COF012",
                 RiskLevel::High,
@@ -1770,7 +2081,12 @@ impl RiskCtx<'_> {
     }
 
     fn check_systemctl(&mut self, args: &[Word], span: Span) {
-        if args.iter().any(|w| w.display_value() == "enable") {
+        let parsed = NormalizedArgs::parse("systemctl", args, self.kb, None);
+        if parsed
+            .positionals
+            .first()
+            .is_some_and(|w| w.display_value() == "enable")
+        {
             self.push_finding(
                 "COF012",
                 RiskLevel::High,
@@ -1781,11 +2097,11 @@ impl RiskCtx<'_> {
         }
     }
 
-    fn check_eval(&mut self, args: &[Word], span: Span, via_sudo: bool) {
+    fn check_eval(&mut self, args: &[Word], span: Span, via_priv: bool) {
         let has_dynamic = args
             .iter()
             .any(|w| w.has_variables() || w.has_command_substitution());
-        let sev = if via_sudo {
+        let sev = if via_priv {
             RiskLevel::Critical
         } else if has_dynamic {
             RiskLevel::High
@@ -1801,212 +2117,326 @@ impl RiskCtx<'_> {
         );
     }
 
-    fn check_source(&mut self, args: &[Word], span: Span) {
-        if let Some(target) = args.first() {
-            if target.has_unsupported() || target.has_command_substitution() {
+    fn check_source(&mut self, args: &[Word], span: Span, via_priv: bool) {
+        let Some(target) = args.first() else {
+            return;
+        };
+        if let Some(inner) = find_process_substitution_downloader(target) {
+            self.push_finding(
+                "COF003",
+                if via_priv {
+                    RiskLevel::Critical
+                } else {
+                    RiskLevel::High
+                },
+                &format!(
+                    "`source` executes remote content from process substitution (`{}`) in the current shell.",
+                    sanitize_inline(inner)
+                ),
+                span,
+                Some("Download and inspect the remote script before sourcing it."),
+            );
+            return;
+        }
+        if target.has_unsupported() || target.has_command_substitution() {
+            self.push_finding(
+                "COF003",
+                if via_priv {
+                    RiskLevel::Critical
+                } else {
+                    RiskLevel::High
+                },
+                "`source` executes commands from a dynamic or process-substituted stream inside the current shell.",
+                span,
+                None,
+            );
+            return;
+        }
+        let val = target.display_value();
+        let norm = normalize_path(&val);
+        if self.downloaded_files.contains(&norm) || self.downloaded_files.contains(basename(&val)) {
+            self.push_finding(
+                "COF003",
+                if via_priv {
+                    RiskLevel::Critical
+                } else {
+                    RiskLevel::High
+                },
+                &format!(
+                    "`source` executes `{}` immediately after downloading it without inspection.",
+                    sanitize_inline(&val)
+                ),
+                span,
+                Some("Inspect the downloaded file before sourcing it."),
+            );
+        } else if val != "/dev/stdin" {
+            self.push_finding(
+                "COF020",
+                RiskLevel::Unknown,
+                &format!(
+                    "`source` executes `{}` in the current shell; file contents are not inspected statically.",
+                    sanitize_inline(&val)
+                ),
+                span,
+                None,
+            );
+        }
+    }
+
+    fn check_shell_exec(&mut self, prog: &str, args: &[Word], span: Span, via_priv: bool) {
+        let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
+
+        // 1. `-c <command>` inline shell script.
+        let c_vals = parsed.values(Some('c'), None);
+        if let Some(code_val) = c_vals.first() {
+            let code_word = code_val.word();
+            if code_word.has_command_substitution() {
+                let raw_lower = code_word.raw.to_ascii_lowercase();
+                if word_contains_downloader(code_word) {
+                    self.push_finding(
+                        "COF003",
+                        if via_priv {
+                            RiskLevel::Critical
+                        } else {
+                            RiskLevel::High
+                        },
+                        &format!("`{prog} -c` executes output fetched from a remote URL."),
+                        span,
+                        None,
+                    );
+                } else if raw_lower.contains("base64") {
+                    self.push_finding(
+                        "COF013",
+                        RiskLevel::High,
+                        &format!("`{prog} -c` executes decoded/obfuscated content."),
+                        span,
+                        None,
+                    );
+                } else {
+                    self.push_finding(
+                        "COF017",
+                        RiskLevel::High,
+                        &format!("`{prog} -c` executes dynamically substituted shell code."),
+                        span,
+                        None,
+                    );
+                }
+            } else if let Some(literal_code) = code_word.static_value() {
+                self.analyze_inline_shell_text(
+                    &literal_code,
+                    &format!("Inside `{prog} -c`"),
+                    span,
+                    via_priv,
+                );
+            } else {
                 self.push_finding(
-                    "COF003",
+                    "COF017",
                     RiskLevel::High,
-                    "`source` executes commands from a dynamic or process-substituted stream inside the current shell.",
+                    "Shell code depends on dynamic expansion.",
                     span,
                     None,
                 );
             }
+            return;
         }
-    }
 
-    fn check_shell_exec(&mut self, prog: &str, args: &[Word], span: Span, via_sudo: bool) {
-        // Detect `sh -c '...'` / `bash -c "$(curl ...)"` and statically analyze literal inner code!
-        let mut idx = 0;
-        while idx < args.len() {
-            let v = args[idx].display_value();
-            if v == "-c" || (v.starts_with('-') && !v.starts_with("--") && v.contains('c')) {
-                if let Some(code_word) = args.get(idx + 1) {
-                    if code_word.has_command_substitution() {
-                        let raw_lower = code_word.raw.to_ascii_lowercase();
-                        if raw_lower.contains("curl") || raw_lower.contains("wget") {
-                            self.push_finding(
-                                "COF003",
-                                if via_sudo {
-                                    RiskLevel::Critical
-                                } else {
-                                    RiskLevel::High
-                                },
-                                &format!("`{prog} -c` executes output fetched from a remote URL."),
-                                span,
-                                None,
-                            );
-                        } else if raw_lower.contains("base64") {
-                            self.push_finding(
-                                "COF013",
-                                RiskLevel::High,
-                                &format!("`{prog} -c` executes decoded/obfuscated content."),
-                                span,
-                                None,
-                            );
-                        } else {
-                            self.push_finding(
-                                "COF017",
-                                RiskLevel::High,
-                                &format!(
-                                    "`{prog} -c` executes dynamically substituted shell code."
-                                ),
-                                span,
-                                None,
-                            );
-                        }
-                    } else if let Some(literal_code) = code_word.static_value() {
-                        // Recursively parse the static inline string without ever executing it!
-                        if self.inline_script_depth < 3 {
-                            if let Ok(inner_script) =
-                                parse_with_limits(&literal_code, &ParserLimits::default())
-                            {
-                                let inner_kb = self.kb;
-                                let inner_expl = crate::explain::explain_script(
-                                    &inner_script,
-                                    &literal_code,
-                                    inner_kb,
-                                );
-                                let inner_report = analyze_at_depth(
-                                    &inner_script,
-                                    &literal_code,
-                                    &inner_expl,
-                                    inner_kb,
-                                    self.inline_script_depth + 1,
-                                );
-                                for finding in inner_report.findings {
-                                    let escalated =
-                                        if via_sudo && finding.severity >= RiskLevel::High {
-                                            RiskLevel::Critical
-                                        } else {
-                                            finding.severity
-                                        };
-                                    self.push_finding(
-                                        &finding.rule_id,
-                                        escalated,
-                                        &format!("Inside `{prog} -c`: {}", finding.explanation),
-                                        span,
-                                        finding.safer_alternative.as_deref(),
-                                    );
-                                }
-                                return;
-                            }
-                        }
-                        self.push_finding(
-                            "COF020",
-                            RiskLevel::Unknown,
-                            "Inline shell syntax could not be fully analyzed.",
-                            span,
-                            None,
-                        );
+        // 2. Positional script argument: process substitution (`bash <(curl ...)`),
+        //    downloaded script (`curl -o i.sh ... && sh i.sh`), or uninspected local file (`bash /tmp/x.sh`).
+        if let Some(script_word) = parsed.positionals.first() {
+            if let Some(inner) = find_process_substitution_downloader(script_word) {
+                self.push_finding(
+                    "COF003",
+                    if via_priv {
+                        RiskLevel::Critical
                     } else {
-                        self.push_finding(
-                            "COF017",
-                            RiskLevel::High,
-                            "Shell code depends on dynamic expansion.",
-                            span,
-                            None,
-                        );
-                    }
-                }
-                break;
+                        RiskLevel::High
+                    },
+                    &format!(
+                        "`{prog}` executes remote script fetched via process substitution (`{}`).",
+                        sanitize_inline(inner)
+                    ),
+                    span,
+                    Some("Download the script and inspect its contents before executing it."),
+                );
+                return;
             }
-            idx += 1;
-        }
-    }
-
-    fn check_script_inline(&mut self, prog: &str, args: &[Word], span: Span) {
-        let mut idx = 0;
-        while idx < args.len() {
-            let v = args[idx].display_value();
-            if matches!(v.as_str(), "-c" | "-e" | "--eval") {
-                if let Some(code_word) = args.get(idx + 1) {
-                    let code = code_word.display_value();
-                    let lower = code.to_ascii_lowercase();
-                    let obfuscated = (lower.contains("base64")
-                        || lower.contains("b64decode")
-                        || lower.contains("fromhex"))
-                        && (lower.contains("exec(")
-                            || lower.contains("eval(")
-                            || lower.contains("system("));
-                    if obfuscated {
-                        self.push_finding(
-                            "COF013",
-                            RiskLevel::High,
-                            &format!(
-                                "`{prog}` decodes and dynamically executes obfuscated inline code."
-                            ),
-                            span,
-                            None,
-                        );
-                    }
-                }
-                break;
-            }
-            idx += 1;
-        }
-    }
-
-    fn check_xargs(&mut self, args: &[Word], span: Span) {
-        for arg in args {
-            let val = arg.display_value();
-            let v = basename(&val);
-            if SHELL_INTERPRETERS.contains(&v) {
+            if script_word.has_unsupported() {
                 self.push_finding(
                     "COF017",
                     RiskLevel::High,
-                    "`xargs` invokes a shell interpreter on streamed input items, which can lead to command injection if inputs contain special characters.",
+                    &format!("`{prog}` executes commands from an unsupported/dynamic process substitution stream."),
                     span,
-                    Some("Pass arguments directly to a safe command with `xargs -0` instead of invoking a shell."),
+                    None,
                 );
                 return;
             }
-            if v == "rm" {
+
+            let val = script_word.display_value();
+            let norm = normalize_path(&val);
+            if self.downloaded_files.contains(&norm)
+                || self.downloaded_files.contains(basename(&val))
+            {
                 self.push_finding(
-                    "COF002",
-                    RiskLevel::High,
-                    "`xargs rm` deletes every path received on standard input.",
+                    "COF003",
+                    if via_priv {
+                        RiskLevel::Critical
+                    } else {
+                        RiskLevel::High
+                    },
+                    &format!(
+                        "`{prog}` executes `{}` immediately after downloading it from a remote URL without inspection.",
+                        sanitize_inline(&val)
+                    ),
                     span,
-                    Some("Preview piped items with `xargs echo` before passing them to `rm`."),
+                    Some("Inspect the downloaded file before executing it."),
                 );
-                return;
+            } else if val != "-" {
+                self.push_finding(
+                    "COF020",
+                    RiskLevel::Unknown,
+                    &format!(
+                        "`{prog}` executes script file `{}` whose contents were not inspected statically.",
+                        sanitize_inline(&val)
+                    ),
+                    span,
+                    Some("Read the script contents before running it."),
+                );
             }
         }
     }
 
-    fn check_export(&mut self, args: &[Word], _span: Span) {
-        for arg in args {
-            let val = arg.display_value();
-            if let Some((name, rhs)) = val.split_once('=') {
-                if looks_like_secret_var_name(name) && !rhs.is_empty() && !arg.has_variables() {
+    fn check_script_inline(&mut self, prog: &str, args: &[Word], span: Span, via_priv: bool) {
+        let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
+
+        // Inline code flags: `-c` (python), `-e`/`--eval`/`-p` (node/perl/ruby), `-r` (php).
+        let mut inline_vals = parsed.values(Some('c'), None);
+        inline_vals.extend(parsed.values(Some('e'), Some("eval")));
+        if prog == "node" {
+            inline_vals.extend(parsed.values(Some('p'), Some("print")));
+        }
+        if prog == "php" {
+            inline_vals.extend(parsed.values(Some('r'), None));
+        }
+
+        if !inline_vals.is_empty() {
+            for val in inline_vals {
+                let code = val.as_str();
+                let lower = code.to_ascii_lowercase();
+                let obfuscated = (lower.contains("base64")
+                    || lower.contains("b64decode")
+                    || lower.contains("fromhex"))
+                    && (lower.contains("exec(")
+                        || lower.contains("eval(")
+                        || lower.contains("system("));
+                if obfuscated {
                     self.push_finding(
-                        "COF010",
-                        RiskLevel::High,
+                        "COF013",
+                        if via_priv {
+                            RiskLevel::Critical
+                        } else {
+                            RiskLevel::High
+                        },
                         &format!(
-                            "Exports literal secret variable `{}` on the command line (may be saved in shell history).",
-                            sanitize_inline(name)
+                            "`{prog}` decodes and dynamically executes obfuscated inline code."
                         ),
-                        arg.span,
+                        span,
                         None,
+                    );
+                } else {
+                    self.push_finding(
+                        "COF020",
+                        RiskLevel::Unknown,
+                        &format!(
+                            "`{prog}` executes arbitrary inline code whose full runtime effects cannot be verified statically."
+                        ),
+                        val.span(),
+                        Some("Review the inline code carefully before running it."),
+                    );
+                }
+            }
+            return;
+        }
+
+        // Script file execution (not `-m module`, not `--version`).
+        if !parsed.has_short('m') && !parsed.has_flag(Some('V'), Some("version")) {
+            if let Some(script_word) = parsed.positionals.first() {
+                let val = script_word.display_value();
+                let norm = normalize_path(&val);
+                if self.downloaded_files.contains(&norm)
+                    || self.downloaded_files.contains(basename(&val))
+                {
+                    self.push_finding(
+                        "COF003",
+                        if via_priv {
+                            RiskLevel::Critical
+                        } else {
+                            RiskLevel::High
+                        },
+                        &format!(
+                            "`{prog}` executes `{}` immediately after downloading it without inspection.",
+                            sanitize_inline(&val)
+                        ),
+                        span,
+                        Some("Inspect the downloaded script before executing it."),
                     );
                 }
             }
         }
     }
 
-    fn check_sensitive_file_args(&mut self, prog: &str, args: &[Word]) {
+    fn analyze_inline_shell_text(&mut self, code: &str, label: &str, span: Span, via_priv: bool) {
+        if self.inline_script_depth < 3 {
+            if let Ok(inner_script) = parse_with_limits(code, &ParserLimits::default()) {
+                let inner_kb = self.kb;
+                let inner_expl = crate::explain::explain_script(&inner_script, code, inner_kb);
+                let inner_report = analyze_at_depth(
+                    &inner_script,
+                    code,
+                    &inner_expl,
+                    inner_kb,
+                    self.inline_script_depth + 1,
+                );
+                for finding in inner_report.findings {
+                    let escalated = if via_priv && finding.severity >= RiskLevel::High {
+                        RiskLevel::Critical
+                    } else {
+                        finding.severity
+                    };
+                    self.push_finding(
+                        &finding.rule_id,
+                        escalated,
+                        &format!("{label}: {}", finding.explanation),
+                        span,
+                        finding.safer_alternative.as_deref(),
+                    );
+                }
+                return;
+            }
+        }
+        self.push_finding(
+            "COF020",
+            RiskLevel::Unknown,
+            &format!("{label}: inline shell syntax could not be fully analyzed."),
+            span,
+            None,
+        );
+    }
+
+    fn check_export(&mut self, args: &[Word], _span: Span) {
         for arg in args {
             let val = arg.display_value();
-            if val.starts_with('-') {
-                continue;
+            if let Some((name, rhs)) = val.split_once('=') {
+                self.check_env_assignment(name, rhs, arg.has_variables(), arg.span);
             }
+        }
+    }
+
+    fn check_sensitive_file_args(&mut self, prog: &str, args: &[Word]) {
+        let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
+        for arg in parsed.positionals {
+            let val = arg.display_value();
             if is_sensitive_path(&val) || is_env_file_path(&val) {
-                let sev = if val.contains("shadow")
-                    || val.contains("sudoers")
-                    || val.contains("id_rsa")
-                    || val.contains("id_ed25519")
-                    || val.contains("aws/credentials")
-                {
+                let sev = if is_high_severity_sensitive_path(&val) {
                     RiskLevel::High
                 } else {
                     RiskLevel::Medium
@@ -2030,7 +2460,6 @@ impl RiskCtx<'_> {
         for arg in args {
             let val = arg.display_value();
 
-            // Check credential URL `https://user:pass@host`
             if has_url_embedded_credentials(&val) {
                 self.push_finding(
                     "COF010",
@@ -2041,7 +2470,6 @@ impl RiskCtx<'_> {
                 );
             }
 
-            // Check `curl -u user:pass`
             if let Some(pf) = prev_flag.take() {
                 if prog == "curl" && matches!(pf.as_str(), "-u" | "--user") && val.contains(':') {
                     self.push_finding(
@@ -2051,9 +2479,7 @@ impl RiskCtx<'_> {
                         arg.span,
                         None,
                     );
-                } else if matches!(pf.as_str(), "--password" | "--token" | "--api-key")
-                    && !arg.has_variables()
-                {
+                } else if is_secret_cli_flag(&pf) && !arg.has_variables() {
                     self.push_finding(
                         "COF010",
                         RiskLevel::High,
@@ -2069,37 +2495,34 @@ impl RiskCtx<'_> {
                     self.push_finding(
                         "COF010",
                         RiskLevel::High,
-                        "Passes an inline Authorization/API-key header directly on the command line.",
+                        "Passes an inline Authorization/Cookie/API-key header directly on the command line.",
                         arg.span,
                         None,
                     );
                 }
             }
 
-            if matches!(
-                val.as_str(),
-                "-u" | "--user" | "-H" | "--header" | "--password" | "--token" | "--api-key"
-            ) {
+            if matches!(val.as_str(), "-u" | "--user" | "-H" | "--header")
+                || is_secret_cli_flag(&val)
+            {
                 prev_flag = Some(val.clone());
                 continue;
             }
 
-            // Inline `--password=...`, `--token=...`, or known high-confidence token prefixes.
-            let lower = val.to_ascii_lowercase();
-            if (lower.starts_with("--password=")
-                || lower.starts_with("--token=")
-                || lower.starts_with("--api-key=")
-                || lower.starts_with("--secret="))
-                && !arg.has_variables()
-            {
-                self.push_finding(
-                    "COF010",
-                    RiskLevel::High,
-                    "Passes a literal password, token, or API key directly in a CLI flag.",
-                    arg.span,
-                    None,
-                );
-            } else if looks_like_known_secret_token(&val) {
+            if let Some((flag, rhs)) = val.split_once('=') {
+                if is_secret_cli_flag(flag) && !rhs.is_empty() && !arg.has_variables() {
+                    self.push_finding(
+                        "COF010",
+                        RiskLevel::High,
+                        "Passes a literal password, token, or API key directly in a CLI flag.",
+                        arg.span,
+                        None,
+                    );
+                    continue;
+                }
+            }
+
+            if looks_like_known_secret_token(&val) {
                 self.push_finding(
                     "COF010",
                     RiskLevel::High,
@@ -2112,22 +2535,305 @@ impl RiskCtx<'_> {
     }
 }
 
-fn effective_command(words: &[Word]) -> Option<(String, &[Word], bool)> {
-    let first = words.first()?;
-    let first_val = first.display_value();
-    let base = basename(&first_val);
-    if base == "sudo" {
-        let mut inner = &words[unwrap_sudo_index(words)?..];
-        while let Some(idx) = unwrap_sudo_index(inner) {
-            inner = &inner[idx..];
+fn collect_node_simple_commands<'a>(node: &'a CommandNode, out: &mut Vec<&'a SimpleCommand>) {
+    match node {
+        CommandNode::Simple(simple) => out.push(simple),
+        CommandNode::Subshell { body, .. } | CommandNode::Group { body, .. } => {
+            for entry in &body.entries {
+                for inner in &entry.pipeline.commands {
+                    collect_node_simple_commands(inner, out);
+                }
+            }
         }
-        return Some((
-            basename(&inner.first()?.display_value()).to_string(),
-            &inner[1..],
-            true,
-        ));
+        CommandNode::Unsupported { .. } => {}
     }
-    Some((base.to_string(), &words[1..], false))
+}
+
+/// Returns `true` if `cmd_name` invoked with `args` executes its standard input as code.
+///
+/// For Python, Perl, Ruby, Node, and PHP, stdin is only executed as a script when no
+/// script file and no `-c`/`-e`/`-m`/`-r` option is supplied (fixing false positives on
+/// `curl ... | python3 -m json.tool` and `curl ... | python3 -c '...'`).
+fn is_stdin_script_sink(cmd_name: &str, args: &[Word], kb: &KnowledgeBase) -> bool {
+    if SHELL_ONLY_INTERPRETERS.contains(&cmd_name) || matches!(cmd_name, "eval" | "source" | ".") {
+        let parsed = NormalizedArgs::parse(cmd_name, args, kb, None);
+        if matches!(cmd_name, "source" | ".") {
+            return args
+                .iter()
+                .any(|w| matches!(w.display_value().as_str(), "/dev/stdin" | "/dev/fd/0" | "-"));
+        }
+        // Shells execute stdin unless `-c` or a script file other than `-`/`/dev/stdin` is provided.
+        if parsed.has_short('c') {
+            return false;
+        }
+        if let Some(first_pos) = parsed.positionals.first() {
+            let v = first_pos.display_value();
+            return matches!(v.as_str(), "-" | "/dev/stdin" | "/dev/fd/0");
+        }
+        return true;
+    }
+
+    if SCRIPTING_INTERPRETERS.contains(&cmd_name) {
+        let parsed = NormalizedArgs::parse(cmd_name, args, kb, None);
+        if parsed.has_short('c')
+            || parsed.has_flag(Some('e'), Some("eval"))
+            || parsed.has_short('m')
+            || (cmd_name == "node" && parsed.has_flag(Some('p'), Some("print")))
+            || (cmd_name == "php" && parsed.has_short('r'))
+        {
+            return false;
+        }
+        return match parsed.positionals.first() {
+            None => true,
+            Some(first) => matches!(first.display_value().as_str(), "-" | "/dev/stdin"),
+        };
+    }
+
+    false
+}
+
+fn extract_literal_echo_payload(cmd: &str, args: &[Word]) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut skipping_flags = true;
+    for arg in args {
+        let v = arg.display_value();
+        if skipping_flags
+            && cmd == "echo"
+            && matches!(v.as_str(), "-n" | "-e" | "-E" | "-ne" | "-en")
+        {
+            continue;
+        }
+        skipping_flags = false;
+        let lit = arg.static_value()?;
+        parts.push(lit);
+    }
+    if parts.is_empty() {
+        None
+    } else if cmd == "printf" {
+        // Basic printf: skip format specifier `%s\n` when a single argument follows.
+        if parts.len() == 2 && (parts[0] == "%s" || parts[0] == "%s\\n" || parts[0] == "%s\n") {
+            Some(parts[1].clone())
+        } else {
+            Some(parts.join(" "))
+        }
+    } else {
+        Some(parts.join(" "))
+    }
+}
+
+fn strip_process_substitution(raw: &str) -> Option<&str> {
+    let inner = raw
+        .strip_prefix("<(")
+        .or_else(|| raw.strip_prefix(">("))?
+        .strip_suffix(')')?;
+    let trimmed = inner.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+fn find_process_substitution_downloader(word: &Word) -> Option<&str> {
+    for part in &word.parts {
+        if let WordPart::Unsupported { kind, raw, .. } = part {
+            if kind == "process_substitution" {
+                if let Some(inner) = strip_process_substitution(raw) {
+                    if script_text_invokes_downloader(inner) {
+                        return Some(inner);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn word_contains_downloader(word: &Word) -> bool {
+    for part in &word.parts {
+        if let WordPart::CommandSubstitution {
+            parsed: Some(script),
+            ..
+        } = part
+        {
+            if script_invokes_downloader(script) {
+                return true;
+            }
+        }
+    }
+    let lower = word.raw.to_ascii_lowercase();
+    lower.contains("curl") || lower.contains("wget")
+}
+
+fn script_text_invokes_downloader(code: &str) -> bool {
+    if let Ok(script) = parse_with_limits(code, &ParserLimits::default()) {
+        return script_invokes_downloader(&script);
+    }
+    let lower = code.to_ascii_lowercase();
+    lower.contains("curl") || lower.contains("wget")
+}
+
+fn script_invokes_downloader(script: &ParsedScript) -> bool {
+    for entry in &script.entries {
+        for node in &entry.pipeline.commands {
+            let mut cmds = Vec::new();
+            collect_node_simple_commands(node, &mut cmds);
+            for simple in cmds {
+                let resolved = resolve_invocation(&simple.words);
+                if let Some(first) = resolved.target_words.first() {
+                    if DOWNLOAD_TOOLS.contains(&basename(&first.display_value())) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn filename_from_url(url: &str) -> Option<&str> {
+    if !url.contains("://") {
+        return None;
+    }
+    let without_query = url.split(['?', '#']).next().unwrap_or(url);
+    let last = without_query.rsplit('/').next()?;
+    if last.is_empty() || last.contains(':') {
+        None
+    } else {
+        Some(last)
+    }
+}
+
+fn extract_docker_mount_source(spec: &str) -> Option<&str> {
+    for part in spec.split(',') {
+        if let Some((k, v)) = part.split_once('=') {
+            if matches!(k.trim(), "src" | "source") {
+                return Some(v.trim());
+            }
+        }
+    }
+    None
+}
+
+fn is_fd_number_or_close(target: &str) -> bool {
+    target == "-" || (!target.is_empty() && target.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn sed_has_execute_command(script: &str) -> bool {
+    for stmt in script.split([';', '\n']) {
+        let s = stmt.trim();
+        if s.is_empty() || s.starts_with('#') {
+            continue;
+        }
+        // `s/pat/rep/e` (substitution with GNU `e` flag)
+        if let Some(rest) = s.strip_prefix('s') {
+            if let Some(delim) = rest.chars().next() {
+                if !delim.is_alphanumeric() && !delim.is_whitespace() {
+                    if let Some(flags) = rest.rsplit(delim).next() {
+                        if flags.contains('e') {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        // Strip leading address (line numbers, `$`, `/regex/`, ranges)
+        let after_addr = strip_sed_address(s);
+        if after_addr == "e" || after_addr.starts_with("e ") || after_addr.starts_with("e\t") {
+            return true;
+        }
+    }
+    false
+}
+
+fn sed_has_write_command(script: &str) -> bool {
+    for stmt in script.split([';', '\n']) {
+        let s = stmt.trim();
+        if s.is_empty() || s.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix('s') {
+            if let Some(delim) = rest.chars().next() {
+                if !delim.is_alphanumeric() && !delim.is_whitespace() {
+                    if let Some(flags) = rest.rsplit(delim).next() {
+                        if flags.contains('w') {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        let after_addr = strip_sed_address(s);
+        if after_addr.starts_with("w ") || after_addr.starts_with("w\t") {
+            return true;
+        }
+    }
+    false
+}
+
+fn strip_sed_address(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_digit() || matches!(b, b',' | b'$' | b' ' | b'\t' | b'!') {
+            i += 1;
+        } else if b == b'/' {
+            i += 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'/' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+        } else {
+            break;
+        }
+    }
+    s[i..].trim_start()
+}
+
+fn is_simple_sed_script(script: &str) -> bool {
+    for stmt in script.split([';', '\n']) {
+        let s = stmt.trim();
+        if s.is_empty() || s.starts_with('#') {
+            continue;
+        }
+        let cmd = strip_sed_address(s);
+        let simple = cmd == "p"
+            || cmd == "d"
+            || cmd == "q"
+            || cmd.starts_with("s/")
+            || cmd.starts_with("s|")
+            || cmd.starts_with("s#")
+            || cmd.starts_with("y/");
+        if !simple {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_simple_awk_program(prog: &str) -> bool {
+    let trimmed = prog.trim();
+    if let Some(inner) = trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+        let body = inner.trim();
+        if let Some(after_print) = body.strip_prefix("print") {
+            return after_print.chars().all(|c| {
+                c.is_ascii_alphanumeric()
+                    || matches!(
+                        c,
+                        ' ' | '\t' | '$' | ',' | '"' | '\'' | ':' | '-' | '_' | '.'
+                    )
+            });
+        }
+    }
+    false
 }
 
 fn is_read_only_invocation(prog: &str, args: &[Word], kb: &KnowledgeBase) -> bool {
@@ -2146,76 +2852,44 @@ fn is_read_only_invocation(prog: &str, args: &[Word], kb: &KnowledgeBase) -> boo
             break;
         }
     }
-    // Read-only query flags on otherwise mutating tools.
-    if prog == "fdisk"
-        && args
-            .iter()
-            .any(|w| matches!(w.display_value().as_str(), "-l" | "--list"))
-    {
+    let parsed = NormalizedArgs::parse(prog, args, kb, None);
+    if prog == "fdisk" && parsed.has_flag(Some('l'), Some("list")) {
         return true;
     }
-    if prog == "crontab" && args.iter().any(|w| w.display_value() == "-l") {
+    if prog == "crontab" && parsed.has_short('l') {
         return true;
     }
-    // Special flag overrides that turn an otherwise read-only tool into a mutating one.
-    if prog == "sed"
-        && args.iter().any(|w| {
-            w.display_value() == "-i"
-                || w.display_value().starts_with("-i")
-                || w.display_value() == "--in-place"
-        })
-    {
+    if prog == "sed" && parsed.has_flag(Some('i'), Some("in-place")) {
         return false;
     }
     if prog == "find"
-        && args
-            .iter()
-            .any(|w| matches!(w.display_value().as_str(), "-delete" | "-exec" | "-execdir"))
+        && args.iter().any(|w| {
+            matches!(
+                w.display_value().as_str(),
+                "-delete" | "-exec" | "-execdir" | "-ok" | "-okdir"
+            )
+        })
     {
         return false;
     }
     if prog == "curl"
-        && args.iter().any(|w| {
-            matches!(
-                w.display_value().as_str(),
-                "-o" | "--output"
-                    | "-O"
-                    | "--remote-name"
-                    | "-T"
-                    | "--upload-file"
-                    | "-d"
-                    | "--data"
-                    | "-F"
-                    | "--form"
-                    | "-X"
-                    | "--request"
-            )
-        })
+        && (parsed.has_flag(Some('o'), Some("output"))
+            || parsed.has_flag(Some('O'), Some("remote-name"))
+            || parsed.has_flag(Some('T'), Some("upload-file"))
+            || parsed.has_flag(Some('d'), Some("data"))
+            || parsed.has_long("data-binary")
+            || parsed.has_flag(Some('F'), Some("form"))
+            || parsed.has_flag(Some('X'), Some("request")))
     {
         return false;
     }
     spec.read_only
 }
 
-fn has_rm_recursive(args: &[Word]) -> bool {
-    args.iter().any(|w| {
-        let v = w.display_value();
-        v == "--recursive"
-            || (v.starts_with('-') && !v.starts_with("--") && (v.contains('r') || v.contains('R')))
-    })
-}
-
-fn has_rm_force(args: &[Word]) -> bool {
-    args.iter().any(|w| {
-        let v = w.display_value();
-        v == "--force" || (v.starts_with('-') && !v.starts_with("--") && v.contains('f'))
-    })
-}
-
 fn is_world_writable_mode(mode: &str) -> bool {
     if (mode.len() == 3 || mode.len() == 4) && mode.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
         let last_digit = mode.bytes().last().unwrap_or(b'0') - b'0';
-        return (last_digit & 2) != 0; // "others" write bit set (e.g. 777, 666, 776, 757)
+        return (last_digit & 2) != 0;
     }
     for clause in mode.split(',') {
         if let Some(pos) = clause.find(['+', '=']) {
@@ -2232,41 +2906,13 @@ fn is_world_writable_mode(mode: &str) -> bool {
 fn is_suid_or_sgid_mode(mode: &str) -> bool {
     if mode.len() == 4 && mode.bytes().all(|b| (b'0'..=b'7').contains(&b)) {
         let first = mode.as_bytes()[0] - b'0';
-        return (first & 6) != 0; // setuid (4) or setgid (2)
+        return (first & 6) != 0;
     }
     mode.split(',').any(|clause| {
         clause
             .find(['+', '='])
             .is_some_and(|pos| clause[pos + 1..].contains('s'))
     })
-}
-
-fn is_system_path(path: &str) -> bool {
-    SYSTEM_DIRS.iter().any(|prefix| path.starts_with(prefix))
-}
-
-fn is_shell_startup_file(path: &str) -> bool {
-    let file_name = basename(path);
-    SHELL_STARTUP_FILES
-        .iter()
-        .any(|m| path == *m || file_name == *m || path.ends_with(&format!("/{m}")))
-}
-
-fn is_persistence_path(path: &str) -> bool {
-    PERSISTENCE_PATH_MARKERS.iter().any(|m| path.contains(m))
-}
-
-fn is_sensitive_path(path: &str) -> bool {
-    SENSITIVE_PATH_MARKERS.iter().any(|m| path.contains(m))
-        || has_extension_ci(path, "pem")
-        || has_extension_ci(path, "key")
-        || has_extension_ci(path, "p12")
-}
-
-fn has_extension_ci(path: &str, ext: &str) -> bool {
-    std::path::Path::new(path)
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
 }
 
 fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
@@ -2278,11 +2924,6 @@ fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
         end -= 1;
     }
     &s[..end]
-}
-
-fn is_env_file_path(path: &str) -> bool {
-    let base = basename(path);
-    base == ".env" || base.starts_with(".env.")
 }
 
 fn looks_like_remote_spec(val: &str) -> bool {
@@ -2299,19 +2940,24 @@ fn looks_like_remote_spec(val: &str) -> bool {
 fn looks_like_secret_var_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
     [
-        "PASSWORD",
-        "PASSWD",
-        "SECRET",
-        "API_KEY",
-        "APIKEY",
-        "ACCESS_KEY",
-        "TOKEN",
-        "PRIVATE_KEY",
-        "AUTH",
-        "CREDENTIAL",
+        "PASS", "PWD", "SECRET", "TOKEN", "KEY", "AUTH", "CRED", "SESSION",
     ]
     .iter()
     .any(|kw| upper.contains(kw))
+        && upper != "PWD"
+        && upper != "OLDPWD"
+}
+
+fn is_secret_cli_flag(flag: &str) -> bool {
+    let lower = flag.to_ascii_lowercase();
+    if let Some(name) = lower.strip_prefix("--") {
+        return [
+            "pass", "pwd", "secret", "token", "key", "auth", "cred", "session",
+        ]
+        .iter()
+        .any(|kw| name.contains(kw));
+    }
+    false
 }
 
 fn has_url_embedded_credentials(val: &str) -> bool {
@@ -2328,10 +2974,21 @@ fn has_url_embedded_credentials(val: &str) -> bool {
 
 fn looks_like_auth_header(val: &str) -> bool {
     let lower = val.to_ascii_lowercase();
-    (lower.starts_with("authorization:")
-        || lower.starts_with("x-api-key:")
-        || lower.starts_with("api-key:"))
-        && val.len() > 20
+    if let Some((header_name, rhs)) = lower.split_once(':') {
+        let h = header_name.trim();
+        let val_trimmed = rhs.trim();
+        if val_trimmed.is_empty() {
+            return false;
+        }
+        return matches!(
+            h,
+            "authorization" | "proxy-authorization" | "cookie" | "set-cookie"
+        ) || h.ends_with("-key")
+            || h.ends_with("-token")
+            || h.ends_with("-secret")
+            || h.ends_with("-auth");
+    }
+    false
 }
 
 fn looks_like_known_secret_token(val: &str) -> bool {

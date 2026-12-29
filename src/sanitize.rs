@@ -1,8 +1,9 @@
 //! Terminal output sanitization for untrusted strings.
 //!
-//! Command text, filenames, environment values, and optional AI responses must
-//! never inject raw ANSI escape sequences, C0/C1 control characters, or Unicode
-//! bidirectional override characters into the user's terminal.
+//! Command text, filenames, environment values, JSON fields, and optional AI
+//! responses must never inject raw ANSI escape sequences, C0/C1 control
+//! characters, Unicode bidirectional override characters, or invisible
+//! zero-width/tag spoofing characters into the user's terminal.
 
 /// Returns `true` if `ch` is a Unicode bidirectional control character that
 /// could visually disguise command text (Trojan Source / spoofing).
@@ -18,12 +19,41 @@ pub fn is_bidi_control(ch: char) -> bool {
     )
 }
 
+/// Returns `true` if `ch` is an invisible formatting, zero-width, line/paragraph
+/// separator, or Unicode Tag character that can hide or spoof text visually.
+#[inline]
+pub fn is_invisible_spoof_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{200B}'..='\u{200D}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
+/// Returns `true` if `ch` is a suspicious control, bidi, or invisible character
+/// that should be escaped before terminal display.
+#[inline]
+pub fn is_dangerous_char(ch: char, allow_newline: bool) -> bool {
+    if ch == '\n' && allow_newline {
+        return false;
+    }
+    if is_bidi_control(ch) || is_invisible_spoof_char(ch) {
+        return true;
+    }
+    ch == '\x1b' || ch == '\u{007F}' || ('\u{0080}'..='\u{009F}').contains(&ch) || ch.is_control()
+}
+
 /// Returns `true` if the string contains terminal escape sequences, control
-/// characters (other than ordinary space/tab/newline), or bidirectional
-/// override characters.
+/// characters (other than ordinary space/tab/newline), bidirectional override
+/// characters, or invisible zero-width/tag characters.
 pub fn contains_suspicious_controls(input: &str) -> bool {
     input.chars().any(|ch| {
-        if is_bidi_control(ch) {
+        if is_bidi_control(ch) || is_invisible_spoof_char(ch) {
             return true;
         }
         if ch == '\x1b' || ch == '\u{007F}' || ('\u{0080}'..='\u{009F}').contains(&ch) {
@@ -33,11 +63,25 @@ pub fn contains_suspicious_controls(input: &str) -> bool {
     })
 }
 
+/// Returns `true` if a URL or `user@host` authority contains non-ASCII letters
+/// (which can be used for IDN homograph / look-alike domain spoofing).
+pub fn url_has_non_ascii_host(val: &str) -> bool {
+    let authority = if let Some(idx) = val.find("://") {
+        let rest = &val[idx + 3..];
+        let auth = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+        auth.rsplit('@').next().unwrap_or(auth)
+    } else {
+        return false;
+    };
+    let host = authority.split(':').next().unwrap_or(authority);
+    !host.is_empty() && !host.is_ascii()
+}
+
 /// Sanitizes an untrusted string for single-line terminal display.
 ///
 /// Escapes ANSI/ESC bytes, C0/C1 control characters, newlines, carriage
-/// returns, tabs, DEL, and Unicode bidirectional override characters into
-/// safe ASCII escape notation.
+/// returns, tabs, DEL, Unicode bidirectional override characters, and invisible
+/// zero-width/tag characters into safe ASCII escape notation.
 pub fn sanitize_inline(input: &str) -> String {
     sanitize_inner(input, false)
 }
@@ -45,7 +89,8 @@ pub fn sanitize_inline(input: &str) -> String {
 /// Sanitizes an untrusted string for multi-line terminal display.
 ///
 /// Preserves literal `\n` line breaks while escaping ESC, carriage returns,
-/// other C0/C1 control characters, and Unicode bidirectional control chars.
+/// other C0/C1 control characters, Unicode bidirectional control chars, and
+/// invisible zero-width/tag characters.
 pub fn sanitize_multiline(input: &str) -> String {
     sanitize_inner(input, true)
 }
@@ -63,7 +108,7 @@ fn sanitize_inner(input: &str, allow_newlines: bool) -> String {
             '\x07' => out.push_str("\\x07"),
             '\x08' => out.push_str("\\x08"),
             '\0' => out.push_str("\\0"),
-            c if is_bidi_control(c) => {
+            c if is_bidi_control(c) || is_invisible_spoof_char(c) => {
                 use std::fmt::Write;
                 let _ = write!(out, "\\u{{{:04X}}}", c as u32);
             }
@@ -97,14 +142,30 @@ mod tests {
     }
 
     #[test]
-    fn escapes_c1_csi_and_bidi_overrides() {
-        let malicious = "echo \u{009B}31m \u{202E}txt.exe";
+    fn escapes_c1_csi_bidi_and_invisible_characters() {
+        let malicious = "echo \u{009B}31m \u{202E}txt.exe \u{200B}\u{FEFF}\u{00AD}\u{E0001}";
         let clean = sanitize_inline(malicious);
         assert!(!clean.contains('\u{009B}'));
         assert!(!clean.contains('\u{202E}'));
+        assert!(!clean.contains('\u{200B}'));
+        assert!(!clean.contains('\u{FEFF}'));
+        assert!(!clean.contains('\u{00AD}'));
+        assert!(!clean.contains('\u{E0001}'));
         assert!(clean.contains("\\x9b"));
         assert!(clean.contains("\\u{202E}"));
+        assert!(clean.contains("\\u{200B}"));
+        assert!(clean.contains("\\u{E0001}"));
         assert!(contains_suspicious_controls(malicious));
+    }
+
+    #[test]
+    fn detects_non_ascii_url_hostnames() {
+        assert!(url_has_non_ascii_host(
+            "https://g\u{043E}ogle.com/install.sh"
+        ));
+        assert!(!url_has_non_ascii_host(
+            "https://example.com/install.sh?q=caf\u{00E9}"
+        ));
     }
 
     #[test]

@@ -682,3 +682,150 @@ long = "size"
 takes_value = true
 value_name = "SIZE"
 description = "Sets or adjusts the file size (0 clears the entire file)."
+
+[[commands]]
+name = "doas"
+category = "system"
+summary = "Executes a command as another user (typically root), similar to sudo on OpenBSD/Linux."
+read_only = false
+positional_hint = "command to run with elevated privileges"
+
+[[commands.flags]]
+short = "u"
+takes_value = true
+value_name = "USER"
+description = "Runs the command as the specified user."
+[[commands.flags]]
+short = "n"
+description = "Non-interactive mode; fails if a password is required."
+[[commands.flags]]
+short = "s"
+description = "Runs a shell as the target user."
+
+[[commands]]
+name = "pkexec"
+category = "system"
+summary = "Executes a command as another user via polkit authorization (Linux)."
+read_only = false
+platform_notes = "Linux polkit utility."
+
+[[commands.flags]]
+long = "user"
+takes_value = true
+value_name = "USER"
+description = "Runs the command as the specified user."
+
+[[commands]]
+name = "su"
+category = "system"
+summary = "Switches user identity or runs a command as another user (defaults to root)."
+read_only = false
+
+[[commands.flags]]
+short = "c"
+long = "command"
+takes_value = true
+value_name = "COMMAND"
+description = "Passes a single command string to the target user's shell."
+[[commands.flags]]
+short = "l"
+long = "login"
+description = "Starts a full login shell as the target user."
+[[commands.flags]]
+short = "s"
+long = "shell"
+takes_value = true
+value_name = "SHELL"
+description = "Runs the specified shell instead of the user's default."
+
+[[commands]]
+name = "nohup"
+category = "system"
+summary = "Runs a command immune to hangup (SIGHUP) signals so it keeps running after logout."
+read_only = false
+
+[[commands]]
+name = "timeout"
+category = "system"
+summary = "Runs a command with a time limit and sends a signal if it runs too long."
+read_only = false
+platform_notes = "GNU coreutils on Linux; on macOS install via coreutils (`gtimeout`)."
+
+[[commands.flags]]
+short = "s"
+long = "signal"
+takes_value = true
+value_name = "SIGNAL"
+description = "Specifies the signal to send on timeout."
+[[commands.flags]]
+short = "k"
+long = "kill-after"
+takes_value = true
+value_name = "DURATION"
+description = "Sends SIGKILL if the command is still running after DURATION."
+
+[[commands]]
+name = "nice"
+category = "system"
+summary = "Runs a command with a modified CPU scheduling priority."
+read_only = false
+
+[[commands.flags]]
+short = "n"
+long = "adjustment"
+takes_value = true
+value_name = "N"
+description = "Adds N to the process niceness value."
+
+[[commands]]
+name = "ionice"
+category = "system"
+summary = "Sets or gets I/O scheduling class and priority for a command (Linux)."
+read_only = false
+platform_notes = "Linux utility."
+
+[[commands]]
+name = "stdbuf"
+category = "system"
+summary = "Runs a command with modified standard stream buffering."
+read_only = false
+
+[[commands]]
+name = "setsid"
+category = "system"
+summary = "Runs a program in a new session detached from the controlling terminal."
+read_only = false
+
+[[commands]]
+name = "busybox"
+category = "system"
+summary = "Multi-call binary that invokes embedded Unix utility applets."
+read_only = false
+
+[[commands]]
+name = "time"
+category = "system"
+summary = "Runs a command and reports its execution duration and resource usage."
+read_only = false
+
+[[commands]]
+name = "command"
+category = "system"
+summary = "Shell builtin that runs a command bypassing shell functions, or locates it with -v."
+read_only = false
+
+[[commands.flags]]
+short = "p"
+description = "Uses a default system PATH."
+[[commands.flags]]
+short = "v"
+description = "Prints the path or definition of a command without executing it."
+[[commands.flags]]
+short = "V"
+description = "Prints a verbose description of how the shell resolves a command."
+
+[[commands]]
+name = "exec"
+category = "system"
+summary = "Shell builtin that replaces the current shell process with the specified command."
+read_only = false
