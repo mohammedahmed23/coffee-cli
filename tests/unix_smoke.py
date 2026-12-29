@@ -9,10 +9,62 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 BINARY = Path(sys.argv[1]).resolve()
 REPO = Path(__file__).resolve().parents[1]
+
+
+def write_all_and_drain(master, data):
+    """Write all bytes to a PTY master while draining slave output.
+
+    Prevents deadlocks and short writes on macOS/BSD where the PTY kernel buffer
+    is only 1,024 bytes (TTYHOG).
+    """
+    out = b""
+    view = memoryview(data)
+    offset = 0
+    while offset < len(view):
+        rlist, wlist, _ = select.select([master], [master], [], 5)
+        assert rlist or wlist, f"PTY stalled at {offset}/{len(view)}: {out[-400:]}"
+        if rlist:
+            try:
+                chunk = os.read(master, 65536)
+                if chunk:
+                    out += chunk
+            except OSError:
+                pass
+        if wlist:
+            n = os.write(master, view[offset : offset + 256])
+            assert n > 0
+            offset += n
+    return out
+
+
+def drain_until_exit(master, proc, timeout=5.0):
+    """Drain PTY master output until `proc` exits (within `timeout` seconds)."""
+    out = b""
+    deadline = time.monotonic() + timeout
+    while proc.poll() is None:
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, f"process timed out: {out[-500:]}"
+        if select.select([master], [], [], min(0.1, remaining))[0]:
+            try:
+                chunk = os.read(master, 65536)
+                if chunk:
+                    out += chunk
+            except OSError:
+                break
+    while select.select([master], [], [], 0.1)[0]:
+        try:
+            chunk = os.read(master, 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out += chunk
+    return out
 
 
 def interact(args, prompt, answer, expected):
@@ -25,8 +77,9 @@ def interact(args, prompt, answer, expected):
                     assert select.select([master], [], [], 5)[0], output
                     output += os.read(master, 65536)
                 assert b"\x1b" not in output
-                os.write(master, answer)
-                assert proc.wait(timeout=5) == expected, (proc.returncode, output)
+                output += write_all_and_drain(master, answer)
+                output += drain_until_exit(master, proc, timeout=5.0)
+                assert proc.returncode == expected, (proc.returncode, output)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
@@ -96,15 +149,10 @@ def verify_paste_safety():
                 while b"coffee> " not in out:
                     assert select.select([master], [], [], 5)[0], out
                     out += os.read(master, 65536)
-                os.write(master, b"ls -la\nexit\necho THIS-RAN-IN-YOUR-SHELL\n")
-                while proc.poll() is None:
-                    if select.select([master], [], [], 0.2)[0]:
-                        out += os.read(master, 65536)
-                while select.select([master], [], [], 0.1)[0]:
-                    chunk = os.read(master, 65536)
-                    if not chunk:
-                        break
-                    out += chunk
+                out += write_all_and_drain(
+                    master, b"ls -la\nexit\necho THIS-RAN-IN-YOUR-SHELL\n"
+                )
+                out += drain_until_exit(master, proc, timeout=5.0)
                 assert proc.returncode == 0, (proc.returncode, out)
                 assert b"FLUSHED_CLEAN" in out, out
                 assert b"LEAK:" not in out, out
@@ -129,14 +177,17 @@ def verify_paste_safety():
                     assert select.select([master], [], [], 5)[0], out
                     out += os.read(master, 65536)
                 assert b"\x1b[?2004h" in out, out
-                os.write(master, b"\x1b[200~ls -la\nexit\necho STAY\x1b[201~")
+                out += write_all_and_drain(
+                    master, b"\x1b[200~ls -la\nexit\necho STAY\x1b[201~"
+                )
                 # Wait for second prompt proving Coffee did NOT exit on pasted `exit`.
                 while out.count(b"coffee> ") < 2:
                     assert select.select([master], [], [], 5)[0], out
                     out += os.read(master, 65536)
                 assert proc.poll() is None, out
-                os.write(master, b"exit\n")
-                assert proc.wait(timeout=5) == 0
+                out += write_all_and_drain(master, b"exit\n")
+                out += drain_until_exit(master, proc, timeout=5.0)
+                assert proc.returncode == 0, (proc.returncode, out)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
@@ -155,13 +206,14 @@ def verify_paste_safety():
                     assert select.select([master], [], [], 5)[0], out
                     out += os.read(master, 65536)
                 payload = b"echo ok " + (b" " * 4980) + b"&& rm -rf /\n"
-                os.write(master, payload)
+                out += write_all_and_drain(master, payload)
                 while out.count(b"coffee> ") < 2:
                     assert select.select([master], [], [], 5)[0], out
                     out += os.read(master, 65536)
                 assert b"CRITICAL" in out, out[-1000:]
-                os.write(master, b"exit\n")
-                assert proc.wait(timeout=5) == 0
+                out += write_all_and_drain(master, b"exit\n")
+                out += drain_until_exit(master, proc, timeout=5.0)
+                assert proc.returncode == 0, (proc.returncode, out)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
