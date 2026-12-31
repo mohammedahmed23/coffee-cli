@@ -75,8 +75,78 @@ fn dangerous_variants_are_not_underrated() {
         ),
         ("git push -fu origin main", High),
         ("git push origin +main", High),
+        ("git push --mirror origin", High),
+        ("git push origin --delete main", High),
+        ("git push origin :main", High),
         ("git checkout .", High),
+        ("git checkout -- .", High),
+        ("git checkout -B main", Medium),
+        ("git restore .", High),
+        ("git restore -- .", High),
+        ("git restore -W .", High),
+        ("git restore -SW .", High),
+        ("git restore --source=HEAD .", High),
+        ("git restore :/", High),
+        ("git restore README.md", Medium),
+        ("git switch --discard-changes main", High),
+        ("git switch -f main", High),
+        ("git stash clear", High),
+        ("git stash drop", Medium),
+        ("git branch -df feature", Medium),
+        ("git branch --delete --force feature", Medium),
+        ("git reflog expire --expire=now --all", High),
+        ("git gc --prune=now", High),
         ("ln -sf /tmp/x ~/.bashrc", High),
+        // Parity: sensitive file reads via base64/dd
+        ("base64 /etc/shadow", High),
+        ("base64 ~/.ssh/id_rsa", High),
+        ("dd if=/etc/shadow", High),
+        // Parity: raw block devices, system overwrites, mv critical sources, truncate startup, chmod/chown --reference
+        ("cat img | tee /dev/sda", Critical),
+        ("echo x | tee /etc/hosts", High),
+        ("cp img /dev/sda", Critical),
+        ("mv img /dev/sda", Critical),
+        ("mv /etc/passwd /tmp/bak", High),
+        ("mv /etc /tmp/oops", Critical),
+        ("mv ~ /tmp/oops", Critical),
+        ("truncate -s 0 ~/.bashrc", High),
+        ("chmod -R --reference=/tmp/ref /", Critical),
+        ("chown -R --reference=/tmp/ref /", Critical),
+        // Parity: Docker compose/volume/device/host namespaces/containerd.sock/security-opt
+        ("docker compose down -v", High),
+        ("docker-compose down --volumes", High),
+        ("docker volume rm pgdata", High),
+        ("docker volume prune", High),
+        ("docker run --device /dev/sda alpine", Critical),
+        ("docker run --ipc=host alpine", High),
+        ("docker run --uts=host alpine", High),
+        ("docker run --userns=host alpine", High),
+        ("docker run --security-opt seccomp=unconfined alpine", High),
+        (
+            "docker run -v /run/containerd/containerd.sock:/run/containerd/containerd.sock alpine",
+            Critical,
+        ),
+        // Parity: uninspected python/node scripts, tar/unzip, kill/pkill, systemctl, remote packages & publishing
+        ("python3 /tmp/uninspected.py", Unknown),
+        ("node /tmp/uninspected.js", Unknown),
+        ("tar -xf backup.tar -C /", Critical),
+        ("tar --checkpoint-action=exec=sh -cf a.tar .", High),
+        ("unzip -o archive.zip -d /", Critical),
+        ("kill -9 -1", Critical),
+        ("kill -9 1", Critical),
+        ("pkill -9 -u root sshd", High),
+        ("systemctl link /tmp/evil.service", High),
+        ("systemctl mask sshd", High),
+        ("systemctl poweroff", High),
+        ("pip install git+https://example.com/repo.git", High),
+        ("npm install https://example.com/pkg.tgz", High),
+        ("npm publish", High),
+        ("cargo publish", High),
+        (
+            "apt-get remove --allow-remove-essential coreutils",
+            Critical,
+        ),
+        ("pacman -Rdd glibc", High),
         ("LD_AUDIT=/tmp/hook.so ls", High),
         ("env LD_AUDIT=/tmp/hook.so ls", High),
         ("GIT_SSH_COMMAND='sh -c id' git fetch", High),
@@ -162,6 +232,41 @@ fn false_positives_fixed_for_paths_env_and_stdin_filters() {
         "/usrdata falsely triggered COF001: {:?}",
         usrdata.risk.findings
     );
+
+    // `git restore --staged .` only unstages without discarding working tree edits.
+    for cmd in [
+        "git restore --staged .",
+        "git restore -S README.md",
+        "git branch -d merged-branch",
+        "git checkout -b new-branch",
+    ] {
+        let (_, res) = analyze_command(cmd, &cfg, false).expect("parse");
+        assert!(
+            !res.risk.findings.iter().any(|f| f.rule_id == "COF015"),
+            "`{cmd}` should not trigger COF015: {:?}",
+            res.risk.findings
+        );
+    }
+
+    // Benign siblings must stay INFO/LOW without false positives.
+    for (cmd, max_risk) in [
+        ("base64 README.md", Info),
+        ("mv a.txt b.txt", coffee::risk::RiskLevel::Low),
+        ("docker compose down", coffee::risk::RiskLevel::Low),
+        ("kill -TERM 12345", coffee::risk::RiskLevel::Low),
+        ("tar -xf archive.tar -C ./out", coffee::risk::RiskLevel::Low),
+        ("cargo publish --dry-run", coffee::risk::RiskLevel::Low),
+        ("npm publish --dry-run", coffee::risk::RiskLevel::Low),
+        ("python3 --version", coffee::risk::RiskLevel::Low),
+    ] {
+        let (_, res) = analyze_command(cmd, &cfg, false).expect("parse");
+        assert!(
+            res.risk.overall <= max_risk,
+            "`{cmd}` expected <= {max_risk}, got {} ({:?})",
+            res.risk.overall,
+            res.risk.findings
+        );
+    }
 
     // `curl ... | python3 -m json.tool` and `python3 -c ...` do NOT execute stdin as code.
     for cmd in [

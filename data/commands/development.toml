@@ -109,6 +109,13 @@ description = "Links the current local branch to the pushed remote branch."
 [[commands.subcommands.flags]]
 long = "tags"
 description = "Pushes all local tags."
+[[commands.subcommands.flags]]
+long = "mirror"
+description = "Mirrors all local refs to the remote, overwriting and deleting remote refs not present locally."
+[[commands.subcommands.flags]]
+short = "d"
+long = "delete"
+description = "Deletes the specified branch or tag from the remote repository."
 
 [[commands.subcommands]]
 name = "pull"
@@ -140,6 +147,11 @@ takes_value = true
 value_name = "BRANCH"
 description = "Creates and switches to a new branch."
 [[commands.subcommands.flags]]
+short = "B"
+takes_value = true
+value_name = "BRANCH"
+description = "Creates a branch or forcibly resets an existing branch to the starting point."
+[[commands.subcommands.flags]]
 short = "f"
 long = "force"
 description = "Discards local uncommitted modifications when switching."
@@ -153,6 +165,35 @@ long = "create"
 takes_value = true
 value_name = "BRANCH"
 description = "Creates and switches to a new branch."
+[[commands.subcommands.flags]]
+short = "f"
+long = "force"
+description = "Alias for --discard-changes; discards local uncommitted modifications when switching."
+[[commands.subcommands.flags]]
+long = "discard-changes"
+description = "Discards local uncommitted modifications in tracked files when switching branches."
+
+[[commands.subcommands]]
+name = "restore"
+summary = "Restores working tree files or unstages index entries (overwrites uncommitted working tree edits by default)."
+[[commands.subcommands.flags]]
+short = "W"
+long = "worktree"
+description = "Restores files in the working tree, discarding uncommitted edits (default unless --staged is used alone)."
+[[commands.subcommands.flags]]
+short = "S"
+long = "staged"
+description = "Restores the staging area (unstages files without discarding working tree edits unless --worktree is also set)."
+[[commands.subcommands.flags]]
+short = "s"
+long = "source"
+takes_value = true
+value_name = "TREE"
+description = "Restores content from the specified commit or tree instead of the index."
+[[commands.subcommands.flags]]
+short = "p"
+long = "patch"
+description = "Interactively selects hunks to restore."
 
 [[commands.subcommands]]
 name = "reset"
@@ -199,6 +240,10 @@ description = "Deletes a merged branch."
 [[commands.subcommands.flags]]
 short = "D"
 description = "Force-deletes a branch even if it contains unmerged commits."
+[[commands.subcommands.flags]]
+short = "f"
+long = "force"
+description = "Forces branch deletion or reset even when unmerged."
 
 [[commands.subcommands]]
 name = "rebase"
@@ -211,6 +256,19 @@ description = "Opens an interactive list of commits to edit, squash, or reorder.
 [[commands.subcommands]]
 name = "stash"
 summary = "Temporarily saves or restores dirty working tree modifications."
+
+[[commands.subcommands]]
+name = "reflog"
+summary = "Manages or expires Git reference logs used for recovering lost commits."
+
+[[commands.subcommands]]
+name = "gc"
+summary = "Cleans up and prunes unreachable Git objects from the local repository."
+[[commands.subcommands.flags]]
+long = "prune"
+takes_value = true
+value_name = "DATE"
+description = "Prunes loose objects older than DATE (e.g., now deletes unreachable objects immediately)."
 
 [[commands]]
 name = "cargo"
@@ -270,6 +328,9 @@ summary = "Removes generated build artifacts from the target directory."
 [[commands.subcommands]]
 name = "publish"
 summary = "Uploads the crate package to crates.io (or a configured registry)."
+[[commands.subcommands.flags]]
+long = "dry-run"
+description = "Performs all packaging and verification checks without actually uploading."
 
 [[commands]]
 name = "rustc"
@@ -420,6 +481,9 @@ read_only = true
 [[commands.subcommands]]
 name = "publish"
 summary = "Publishes the package to the npm registry."
+[[commands.subcommands.flags]]
+long = "dry-run"
+description = "Reports what would be published without actually uploading to the registry."
 
 [[commands]]
 name = "node"
@@ -508,6 +572,36 @@ takes_value = true
 value_name = "MODE"
 description = "Sets the PID namespace (host exposes all host processes to the container)."
 [[commands.flags]]
+long = "ipc"
+takes_value = true
+value_name = "MODE"
+description = "Sets the IPC namespace (host shares host shared memory with the container)."
+[[commands.flags]]
+long = "uts"
+takes_value = true
+value_name = "MODE"
+description = "Sets the UTS namespace (host shares host hostname and domain name)."
+[[commands.flags]]
+long = "userns"
+takes_value = true
+value_name = "MODE"
+description = "Sets the user namespace mode (host maps container root directly to host UID 0)."
+[[commands.flags]]
+long = "device"
+takes_value = true
+value_name = "HOST_DEV"
+description = "Exposes a host device directly inside the container."
+[[commands.flags]]
+long = "security-opt"
+takes_value = true
+value_name = "OPT"
+description = "Overrides container security profiles (such as seccomp or AppArmor)."
+[[commands.flags]]
+long = "mount"
+takes_value = true
+value_name = "SPEC"
+description = "Attaches a filesystem mount to the container."
+[[commands.flags]]
 long = "cap-add"
 takes_value = true
 value_name = "CAP"
@@ -560,6 +654,9 @@ summary = "Removes one or more images."
 [[commands.subcommands]]
 name = "system"
 summary = "Manages Docker daemon resources (such as disk usage and pruning)."
+[[commands.subcommands]]
+name = "volume"
+summary = "Manages persistent Docker volumes."
 
 [[commands]]
 name = "kubectl"
