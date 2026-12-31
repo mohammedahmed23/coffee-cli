@@ -742,7 +742,11 @@ impl RiskCtx<'_> {
                 None,
             ),
             "truncate" => self.check_truncate(args, span),
+            "tee" => self.check_tee(args, span),
             "mv" | "cp" | "ln" => self.check_file_dest_tool(&inner_prog, args, span),
+            "tar" => self.check_tar(args, span),
+            "unzip" => self.check_unzip(args, span),
+            "kill" | "pkill" => self.check_kill_pkill(&inner_prog, args, span),
             "sed" => self.check_sed(args, span),
             "awk" => self.check_awk(args, span),
             "curl" | "wget" => self.check_curl_wget(&inner_prog, args, span),
@@ -753,6 +757,9 @@ impl RiskCtx<'_> {
             "git" => self.check_git(args, span),
             "docker" | "docker-compose" => self.check_docker(&inner_prog, args, span),
             "kubectl" => self.check_kubectl(args, span),
+            "pip" | "pip3" | "npm" | "cargo" | "apt" | "apt-get" | "pacman" => {
+                self.check_package_tool(&inner_prog, args, span);
+            }
             "crontab" => self.check_crontab(args, span),
             "systemctl" => self.check_systemctl(args, span),
             "eval" => self.check_eval(args, span, via_privilege),
@@ -777,7 +784,7 @@ impl RiskCtx<'_> {
             _ => {}
         }
 
-        // Check sensitive file access on file-reading / archiving / copying commands (not `echo`).
+        // Check sensitive file access on file-reading / encoding / archiving / copying commands (not `echo`).
         if matches!(
             inner_prog.as_str(),
             "cat"
@@ -785,6 +792,12 @@ impl RiskCtx<'_> {
                 | "tail"
                 | "less"
                 | "more"
+                | "base64"
+                | "diff"
+                | "xxd"
+                | "strings"
+                | "od"
+                | "hexdump"
                 | "cp"
                 | "mv"
                 | "ln"
@@ -803,7 +816,7 @@ impl RiskCtx<'_> {
         // Check shell startup / persistence file modification by file-writing/linking commands.
         if matches!(
             inner_prog.as_str(),
-            "cp" | "mv" | "ln" | "rm" | "sed" | "tee" | "chmod" | "chown"
+            "cp" | "mv" | "ln" | "rm" | "sed" | "tee" | "truncate" | "chmod" | "chown"
         ) {
             let parsed = NormalizedArgs::parse(&inner_prog, args, self.kb, None);
             let mutates = inner_prog != "sed" || parsed.has_flag(Some('i'), Some("in-place"));
@@ -1352,6 +1365,32 @@ impl RiskCtx<'_> {
         let parsed = NormalizedArgs::parse("chmod", args, self.kb, None);
         let recursive = parsed.has_flag(Some('R'), Some("recursive"));
 
+        // When `--reference=RFILE` is passed, every positional is a target path (no mode positional).
+        if parsed.has_long("reference") {
+            let targets_broad = parsed.positionals.iter().any(|w| {
+                let p = w.display_value();
+                is_broad_deletion_path(&p) || is_system_path(&p)
+            });
+            if recursive && targets_broad {
+                self.push_finding(
+                    "COF008",
+                    RiskLevel::Critical,
+                    "Applies recursive permission changes via `--reference` to a broad or system directory.",
+                    span,
+                    None,
+                );
+            } else if targets_broad {
+                self.push_finding(
+                    "COF008",
+                    RiskLevel::High,
+                    "Copies permissions via `--reference` onto a system or critical path.",
+                    span,
+                    None,
+                );
+            }
+            return;
+        }
+
         let Some(mode_word) = parsed.positionals.first() else {
             return;
         };
@@ -1407,10 +1446,14 @@ impl RiskCtx<'_> {
     fn check_chown(&mut self, args: &[Word], span: Span, _via_priv: bool) {
         let parsed = NormalizedArgs::parse("chown", args, self.kb, None);
         let recursive = parsed.has_flag(Some('R'), Some("recursive"));
-        if parsed.positionals.len() < 2 {
+        let targets = if parsed.has_long("reference") {
+            &parsed.positionals[..]
+        } else if parsed.positionals.len() >= 2 {
+            &parsed.positionals[1..]
+        } else {
             return;
-        }
-        let targets_broad = parsed.positionals[1..].iter().any(|w| {
+        };
+        let targets_broad = targets.iter().any(|w| {
             let p = w.display_value();
             is_broad_deletion_path(&p) || is_system_path(&p)
         });
@@ -1422,13 +1465,39 @@ impl RiskCtx<'_> {
                 span,
                 None,
             );
+        } else if parsed.has_long("reference") && targets_broad {
+            self.push_finding(
+                "COF008",
+                RiskLevel::High,
+                "Copies ownership via `--reference` onto a system or critical path.",
+                span,
+                None,
+            );
         }
     }
 
     fn check_dd(&mut self, args: &[Word], span: Span) {
         for arg in args {
             let val = arg.display_value();
-            if let Some(target) = val.strip_prefix("of=") {
+            if let Some(src) = val.strip_prefix("if=") {
+                if is_sensitive_path(src) || is_env_file_path(src) {
+                    let sev = if is_high_severity_sensitive_path(src) {
+                        RiskLevel::High
+                    } else {
+                        RiskLevel::Medium
+                    };
+                    self.push_finding(
+                        "COF009",
+                        sev,
+                        &format!(
+                            "`dd` reads directly from sensitive file `{}`.",
+                            sanitize_inline(src)
+                        ),
+                        arg.span,
+                        None,
+                    );
+                }
+            } else if let Some(target) = val.strip_prefix("of=") {
                 if is_raw_block_device(&normalize_path(target)) {
                     self.push_finding(
                         "COF006",
@@ -1503,6 +1572,20 @@ impl RiskCtx<'_> {
 
     fn check_truncate(&mut self, args: &[Word], span: Span) {
         let parsed = NormalizedArgs::parse("truncate", args, self.kb, None);
+        if parsed
+            .positionals
+            .iter()
+            .any(|w| is_raw_block_device(&normalize_path(&w.display_value())))
+        {
+            self.push_finding(
+                "COF006",
+                RiskLevel::Critical,
+                "`truncate` targets a raw block device directly.",
+                span,
+                None,
+            );
+            return;
+        }
         let targets_sys = parsed
             .positionals
             .iter()
@@ -1521,11 +1604,55 @@ impl RiskCtx<'_> {
         );
     }
 
+    fn check_tee(&mut self, args: &[Word], span: Span) {
+        let parsed = NormalizedArgs::parse("tee", args, self.kb, None);
+        for target in parsed.positionals {
+            let val = target.display_value();
+            if val == "-" {
+                continue;
+            }
+            if is_raw_block_device(&normalize_path(&val)) {
+                self.push_finding(
+                    "COF006",
+                    RiskLevel::Critical,
+                    &format!(
+                        "`tee` writes raw stream data directly to block device `{}`.",
+                        sanitize_inline(&val)
+                    ),
+                    target.span,
+                    None,
+                );
+            } else if is_system_path(&val) {
+                self.push_finding(
+                    "COF007",
+                    RiskLevel::High,
+                    &format!(
+                        "`tee` overwrites or appends directly to system file `{}`.",
+                        sanitize_inline(&val)
+                    ),
+                    span,
+                    None,
+                );
+            }
+        }
+    }
+
     fn check_file_dest_tool(&mut self, prog: &str, args: &[Word], span: Span) {
         let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
         if let Some(dest) = parsed.positionals.last() {
             let dest_val = dest.display_value();
-            if is_system_path(&dest_val) {
+            if is_raw_block_device(&normalize_path(&dest_val)) {
+                self.push_finding(
+                    "COF006",
+                    RiskLevel::Critical,
+                    &format!(
+                        "`{prog}` writes directly to raw block device `{}`.",
+                        sanitize_inline(&dest_val)
+                    ),
+                    dest.span,
+                    None,
+                );
+            } else if is_system_path(&dest_val) {
                 self.push_finding(
                     "COF007",
                     RiskLevel::High,
@@ -1537,6 +1664,329 @@ impl RiskCtx<'_> {
                     None,
                 );
             }
+        }
+
+        // For `mv`, moving a critical/broad source path away is just as destructive as overwriting it.
+        if prog == "mv" && parsed.positionals.len() >= 2 {
+            for src in &parsed.positionals[..parsed.positionals.len() - 1] {
+                let src_val = src.display_value();
+                if is_broad_deletion_path(&src_val) {
+                    self.push_finding(
+                        "COF001",
+                        RiskLevel::Critical,
+                        &format!(
+                            "`mv` moves broad or critical directory `{}` out of place.",
+                            sanitize_inline(&src_val)
+                        ),
+                        src.span,
+                        None,
+                    );
+                } else if is_system_path(&src_val) {
+                    self.push_finding(
+                        "COF007",
+                        RiskLevel::High,
+                        &format!(
+                            "`mv` moves critical system file or directory `{}` away from its expected location.",
+                            sanitize_inline(&src_val)
+                        ),
+                        src.span,
+                        None,
+                    );
+                }
+            }
+        }
+    }
+
+    fn check_tar(&mut self, args: &[Word], _span: Span) {
+        let parsed = NormalizedArgs::parse("tar", args, self.kb, None);
+
+        // GNU tar built-in command execution hooks (`--checkpoint-action=exec=...`, `--to-command=...`).
+        for val in parsed.values(None, Some("checkpoint-action")) {
+            if val.as_str().to_ascii_lowercase().contains("exec=") {
+                self.push_finding(
+                    "COF017",
+                    RiskLevel::High,
+                    "`tar --checkpoint-action=exec=...` executes arbitrary shell commands during archive processing.",
+                    val.span(),
+                    Some("Remove `--checkpoint-action=exec=` and inspect the archive first."),
+                );
+            }
+        }
+        for val in parsed.values(None, Some("to-command")) {
+            self.push_finding(
+                "COF017",
+                RiskLevel::High,
+                "`tar --to-command` pipes every extracted file into an external command.",
+                val.span(),
+                None,
+            );
+        }
+
+        // Extracting directly into `/` or system directories.
+        let extracting = parsed.has_flag(Some('x'), Some("extract"));
+        if extracting {
+            for dir in parsed.values(Some('C'), Some("directory")) {
+                let d = dir.as_str();
+                if is_broad_deletion_path(&d) {
+                    self.push_finding(
+                        "COF007",
+                        RiskLevel::Critical,
+                        &format!(
+                            "`tar -x -C {}` extracts archive files directly into a root or broad directory, risking system-wide overwrites.",
+                            sanitize_inline(&d)
+                        ),
+                        dir.span(),
+                        Some("Inspect archive paths with `tar -tf` first and extract into an isolated temporary directory."),
+                    );
+                } else if is_system_path(&d) {
+                    self.push_finding(
+                        "COF007",
+                        RiskLevel::High,
+                        &format!(
+                            "`tar -x -C {}` extracts archive files directly into a system directory.",
+                            sanitize_inline(&d)
+                        ),
+                        dir.span(),
+                        Some("List contents with `tar -tf` before extracting into system paths."),
+                    );
+                }
+            }
+        }
+    }
+
+    fn check_unzip(&mut self, args: &[Word], _span: Span) {
+        let parsed = NormalizedArgs::parse("unzip", args, self.kb, None);
+        if parsed.has_short('l') || parsed.has_short('t') {
+            return;
+        }
+        for dir in parsed.values(Some('d'), None) {
+            let d = dir.as_str();
+            if is_broad_deletion_path(&d) {
+                self.push_finding(
+                    "COF007",
+                    RiskLevel::Critical,
+                    &format!(
+                        "`unzip -d {}` extracts archive entries directly into a root or broad directory.",
+                        sanitize_inline(&d)
+                    ),
+                    dir.span(),
+                    Some("Inspect contents with `unzip -l` first and extract into a temporary directory."),
+                );
+            } else if is_system_path(&d) {
+                self.push_finding(
+                    "COF007",
+                    RiskLevel::High,
+                    &format!(
+                        "`unzip -d {}` extracts archive entries directly into a system directory.",
+                        sanitize_inline(&d)
+                    ),
+                    dir.span(),
+                    Some("Inspect contents with `unzip -l` first."),
+                );
+            }
+        }
+    }
+
+    fn check_kill_pkill(&mut self, prog: &str, args: &[Word], span: Span) {
+        if prog == "kill" {
+            let force_kill = args.iter().any(|w| {
+                let v = w.display_value();
+                matches!(
+                    v.to_ascii_uppercase().as_str(),
+                    "-9" | "-KILL" | "-SIGKILL" | "9" | "KILL" | "SIGKILL"
+                )
+            });
+            // Skip signal specs (`-9`, `-TERM`, `-s TERM`, `-n 9`, `--signal TERM`) and inspect target PIDs.
+            let mut i = 0;
+            let mut after_dd = false;
+            while i < args.len() {
+                let v = args[i].display_value();
+                if !after_dd {
+                    if v == "--" {
+                        after_dd = true;
+                        i += 1;
+                        continue;
+                    }
+                    if matches!(v.as_str(), "-s" | "-n" | "--signal") {
+                        i += 2;
+                        continue;
+                    }
+                    // Negative PID `-1` is a target, NOT a signal when it's `-1` after another signal OR standalone `kill -9 -1`.
+                    if v.starts_with('-') && v != "-1" {
+                        i += 1;
+                        continue;
+                    }
+                }
+                if v == "-1" || v == "1" {
+                    let sev = if force_kill {
+                        RiskLevel::Critical
+                    } else {
+                        RiskLevel::High
+                    };
+                    let detail = if v == "-1" {
+                        "`kill ... -1` signals EVERY process owned by the current user (or all processes on the host when run as root)."
+                    } else {
+                        "`kill ... 1` signals PID 1 (init/systemd), which can crash or terminate the system or container."
+                    };
+                    self.push_finding("COF007", sev, detail, args[i].span, None);
+                } else if v == "0" {
+                    self.push_finding(
+                        "COF007",
+                        RiskLevel::High,
+                        "`kill ... 0` signals every process in the current process group.",
+                        args[i].span,
+                        None,
+                    );
+                }
+                i += 1;
+            }
+        } else {
+            let parsed = NormalizedArgs::parse("pkill", args, self.kb, None);
+            let targets_root_user = parsed
+                .values(Some('u'), Some("euid"))
+                .into_iter()
+                .chain(parsed.values(Some('U'), Some("uid")))
+                .any(|v| {
+                    v.as_str()
+                        .split(',')
+                        .any(|u| u.trim() == "root" || u.trim() == "0")
+                });
+            if targets_root_user {
+                self.push_finding(
+                    "COF007",
+                    RiskLevel::High,
+                    "`pkill` targets processes owned by `root` (UID 0), which can terminate critical system daemons.",
+                    span,
+                    Some("Preview matching PIDs with `pgrep` before running `pkill`."),
+                );
+            }
+            for pat in parsed.positionals {
+                let p = pat.display_value();
+                if matches!(
+                    p.as_str(),
+                    "." | ".*" | ".+" | "^" | "^.*" | "sshd" | "systemd" | "init"
+                ) {
+                    self.push_finding(
+                        "COF007",
+                        RiskLevel::High,
+                        &format!(
+                            "`pkill {}` uses an overly broad pattern or targets a critical system daemon.",
+                            sanitize_inline(&p)
+                        ),
+                        pat.span,
+                        Some("Verify exact matching PIDs with `pgrep -a` before signaling processes."),
+                    );
+                }
+            }
+        }
+    }
+
+    fn check_package_tool(&mut self, prog: &str, args: &[Word], span: Span) {
+        let parsed = NormalizedArgs::parse(prog, args, self.kb, None);
+        let first_pos = parsed.positionals.first().map(|w| w.display_value());
+
+        match prog {
+            "pip" | "pip3" => {
+                if first_pos.as_deref() == Some("install") {
+                    for arg in parsed.positionals.iter().skip(1) {
+                        let v = arg.display_value();
+                        let lower = v.to_ascii_lowercase();
+                        if lower.starts_with("http://")
+                            || lower.starts_with("https://")
+                            || lower.starts_with("git+")
+                            || lower.starts_with("hg+")
+                            || lower.starts_with("svn+")
+                        {
+                            self.push_finding(
+                                "COF003",
+                                RiskLevel::High,
+                                &format!(
+                                    "`{prog} install` downloads and executes package build code directly from remote URL `{}`.",
+                                    sanitize_inline(&v)
+                                ),
+                                arg.span,
+                                Some("Inspect the remote repository or archive before installing it with pip."),
+                            );
+                        }
+                    }
+                }
+            }
+            "npm" => {
+                if matches!(first_pos.as_deref(), Some("install" | "i" | "add")) {
+                    for arg in parsed.positionals.iter().skip(1) {
+                        let v = arg.display_value();
+                        let lower = v.to_ascii_lowercase();
+                        if lower.starts_with("http://")
+                            || lower.starts_with("https://")
+                            || lower.starts_with("git+")
+                            || lower.starts_with("github:")
+                        {
+                            self.push_finding(
+                                "COF003",
+                                RiskLevel::High,
+                                &format!(
+                                    "`npm install` fetches and runs lifecycle scripts directly from remote URL/repo `{}`.",
+                                    sanitize_inline(&v)
+                                ),
+                                arg.span,
+                                Some("Inspect the repository and consider `--ignore-scripts` when installing untrusted packages."),
+                            );
+                        }
+                    }
+                } else if first_pos.as_deref() == Some("publish") && !parsed.has_long("dry-run") {
+                    self.push_finding(
+                        "COF014",
+                        RiskLevel::High,
+                        "`npm publish` uploads local package files to a package registry (typically public and irreversible).",
+                        span,
+                        Some("Preview exact included files first with `npm publish --dry-run` or `npm pack --dry-run`."),
+                    );
+                }
+            }
+            "cargo" => {
+                if first_pos.as_deref() == Some("publish") && !parsed.has_long("dry-run") {
+                    self.push_finding(
+                        "COF014",
+                        RiskLevel::High,
+                        "`cargo publish` uploads local crate source files permanently to a registry (such as crates.io).",
+                        span,
+                        Some("Verify packaged files first with `cargo publish --dry-run` and `cargo package --list`."),
+                    );
+                }
+            }
+            "apt" | "apt-get" => {
+                if parsed.has_long("allow-remove-essential") {
+                    self.push_finding(
+                        "COF007",
+                        RiskLevel::Critical,
+                        "`--allow-remove-essential` permits removing essential OS packages, which can render the system unbootable.",
+                        span,
+                        None,
+                    );
+                } else if parsed.has_long("force-yes") {
+                    self.push_finding(
+                        "COF007",
+                        RiskLevel::High,
+                        "`--force-yes` bypasses critical apt safety and package authentication checks.",
+                        span,
+                        None,
+                    );
+                }
+            }
+            "pacman" => {
+                let removing = parsed.has_flag(Some('R'), Some("remove"));
+                let d_count = parsed.flags.iter().filter(|f| f.short == Some('d')).count();
+                if removing && (d_count >= 2 || parsed.has_long("nodeps")) {
+                    self.push_finding(
+                        "COF007",
+                        RiskLevel::High,
+                        "`pacman -Rdd` removes packages while bypassing all dependency checks, risking broken core libraries.",
+                        span,
+                        None,
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1840,22 +2290,44 @@ impl RiskCtx<'_> {
             }
             "push" => {
                 let has_force = parsed.has_flag(Some('f'), Some("force"));
+                let has_mirror = parsed.has_long("mirror");
+                let has_delete = parsed.has_flag(Some('d'), Some("delete"));
                 let has_plus_refspec = parsed
                     .positionals
                     .iter()
                     .skip(1)
                     .any(|w| w.display_value().starts_with('+'));
+                let has_colon_delete_refspec = parsed.positionals.iter().skip(1).any(|w| {
+                    let v = w.display_value();
+                    v.starts_with(':') && v.len() > 1
+                });
                 let has_lease = parsed
                     .flags
                     .iter()
                     .any(|f| f.long.as_deref() == Some("force-with-lease"));
-                if (has_force && !has_lease) || has_plus_refspec {
+                if has_mirror {
+                    self.push_finding(
+                        "COF015",
+                        RiskLevel::High,
+                        "`git push --mirror` overwrites all branches/tags on the remote and deletes remote refs missing locally.",
+                        span,
+                        Some("Push explicit branches instead of mirroring all refs."),
+                    );
+                } else if (has_force && !has_lease) || has_plus_refspec {
                     self.push_finding(
                         "COF015",
                         RiskLevel::High,
                         "`git push` force-updates remote branch history (`-f`/`--force` or `+refspec`), potentially destroying commits pushed by others.",
                         span,
                         Some("Prefer `git push --force-with-lease` after verifying the target branch."),
+                    );
+                } else if has_delete || has_colon_delete_refspec {
+                    self.push_finding(
+                        "COF015",
+                        RiskLevel::High,
+                        "`git push` deletes a branch or tag on the remote repository (`--delete` or `:ref`).",
+                        span,
+                        Some("Confirm the remote ref is merged or backed up before deleting it."),
                     );
                 }
             }
@@ -1874,30 +2346,148 @@ impl RiskCtx<'_> {
             }
             "checkout" => {
                 let has_force = parsed.has_flag(Some('f'), Some("force"));
-                let creating_branch = parsed.has_short('b') || parsed.has_short('B');
-                let discards_dot = !creating_branch
+                let resets_branch = parsed.has_short('B');
+                let creating_branch = parsed.has_short('b') || resets_branch;
+                let discards_broad = !creating_branch
                     && parsed
                         .positionals
                         .iter()
-                        .any(|w| matches!(w.display_value().as_str(), "." | "./"));
-                if has_force || discards_dot {
+                        .any(|w| matches!(w.display_value().as_str(), "." | "./" | ":/" | "*"));
+                if has_force || discards_broad {
                     self.push_finding(
                         "COF015",
                         RiskLevel::High,
-                        "`git checkout` with `--force` or `.` discards local uncommitted modifications.",
+                        "`git checkout` with `--force` or a broad pathspec (`.`, `:/`, `*`) discards local uncommitted modifications.",
                         span,
                         Some("Run `git diff` or `git stash` before discarding working tree edits."),
                     );
-                }
-            }
-            "branch" => {
-                if parsed.has_short('D') {
+                } else if resets_branch {
                     self.push_finding(
                         "COF015",
                         RiskLevel::Medium,
-                        "`git branch -D` force-deletes a branch even if it contains unmerged commits.",
+                        "`git checkout -B` forcibly resets an existing branch pointer if the branch already exists.",
                         span,
-                        Some("Use lowercase `git branch -d` to ensure the branch is already merged."),
+                        Some("Use lowercase `git checkout -b` (or `git switch -c`) so existing branches are not overwritten."),
+                    );
+                }
+            }
+            "restore" => {
+                let has_staged = parsed.has_flag(Some('S'), Some("staged"));
+                let has_worktree = parsed.has_flag(Some('W'), Some("worktree"));
+                // `git restore` defaults to modifying the working tree unless ONLY `--staged`/`-S` is passed.
+                let affects_worktree = has_worktree || !has_staged;
+                if affects_worktree && !parsed.positionals.is_empty() {
+                    let discards_broad = parsed.positionals.iter().any(|w| {
+                        matches!(w.display_value().as_str(), "." | "./" | ":/" | ":/*" | "*")
+                    });
+                    if discards_broad {
+                        self.push_finding(
+                            "COF015",
+                            RiskLevel::High,
+                            "`git restore` targeting the working tree with a broad pathspec (`.`, `:/`, `*`) permanently discards local uncommitted modifications.",
+                            span,
+                            Some("Run `git diff` or `git stash` before discarding working tree edits, or use `git restore --staged` to unstage without losing file edits."),
+                        );
+                    } else {
+                        self.push_finding(
+                            "COF015",
+                            RiskLevel::Medium,
+                            "`git restore` overwrites working tree file(s), discarding uncommitted local modifications to those paths.",
+                            span,
+                            Some("Inspect edits with `git diff` or save them with `git stash` first; use `--staged` if you only meant to unstage."),
+                        );
+                    }
+                }
+            }
+            "switch" => {
+                let discards =
+                    parsed.has_flag(Some('f'), Some("force")) || parsed.has_long("discard-changes");
+                if discards {
+                    self.push_finding(
+                        "COF015",
+                        RiskLevel::High,
+                        "`git switch` with `-f`/`--force`/`--discard-changes` discards local uncommitted modifications.",
+                        span,
+                        Some("Save local work with `git stash` before switching branches."),
+                    );
+                }
+            }
+            "stash" => {
+                if let Some(action) = parsed.positionals.first().map(|w| w.display_value()) {
+                    if action == "clear" {
+                        self.push_finding(
+                            "COF015",
+                            RiskLevel::High,
+                            "`git stash clear` permanently deletes all saved stash entries.",
+                            span,
+                            Some("Review stashes with `git stash list` before clearing them."),
+                        );
+                    } else if action == "drop" {
+                        self.push_finding(
+                            "COF015",
+                            RiskLevel::Medium,
+                            "`git stash drop` permanently deletes a saved stash entry.",
+                            span,
+                            Some("Inspect the entry with `git stash show -p` before dropping it."),
+                        );
+                    }
+                }
+            }
+            "branch" => {
+                let force_delete = parsed.has_short('D')
+                    || (parsed.has_flag(Some('d'), Some("delete"))
+                        && parsed.has_flag(Some('f'), Some("force")));
+                if force_delete {
+                    self.push_finding(
+                        "COF015",
+                        RiskLevel::Medium,
+                        "`git branch -D` (or `--delete --force`) force-deletes a branch even if it contains unmerged commits.",
+                        span,
+                        Some("Use lowercase `git branch -d` without `--force` to ensure the branch is already merged."),
+                    );
+                }
+            }
+            "reflog" => {
+                if let Some(action) = parsed.positionals.first().map(|w| w.display_value()) {
+                    if action == "expire" {
+                        let expires_now = parsed
+                            .values(None, Some("expire"))
+                            .into_iter()
+                            .chain(parsed.values(None, Some("expire-unreachable")))
+                            .any(|v| v.as_str() == "now")
+                            || parsed.has_long("all");
+                        if expires_now {
+                            self.push_finding(
+                                "COF015",
+                                RiskLevel::High,
+                                "`git reflog expire` permanently removes reflog recovery history.",
+                                span,
+                                None,
+                            );
+                        }
+                    } else if action == "delete" {
+                        self.push_finding(
+                            "COF015",
+                            RiskLevel::Medium,
+                            "`git reflog delete` removes entries from Git's local recovery log.",
+                            span,
+                            None,
+                        );
+                    }
+                }
+            }
+            "gc" => {
+                if parsed
+                    .values(None, Some("prune"))
+                    .into_iter()
+                    .any(|v| v.as_str() == "now")
+                {
+                    self.push_finding(
+                        "COF015",
+                        RiskLevel::High,
+                        "`git gc --prune=now` immediately deletes unreachable Git objects, preventing recovery of dropped commits or stashes.",
+                        span,
+                        None,
                     );
                 }
             }
@@ -1933,8 +2523,8 @@ impl RiskCtx<'_> {
             );
         }
 
-        // `--pid=host`, `--net=host`, `--network=host` (both `=` and space-separated)
-        for &opt in &["pid", "net", "network"] {
+        // `--pid=host`, `--net=host`, `--network=host`, `--ipc=host`, `--uts=host`, `--userns=host`
+        for &opt in &["pid", "net", "network", "ipc", "uts", "userns"] {
             for val in parsed.values(None, Some(opt)) {
                 if val.as_str() == "host" {
                     self.push_finding(
@@ -1945,6 +2535,45 @@ impl RiskCtx<'_> {
                         None,
                     );
                 }
+            }
+        }
+
+        // `--device /dev/sda` exposes host devices directly to the container.
+        for val in parsed.values(None, Some("device")) {
+            let raw = val.as_str();
+            let host_dev = raw.split(':').next().unwrap_or(&raw);
+            let sev = if is_raw_block_device(&normalize_path(host_dev)) {
+                RiskLevel::Critical
+            } else {
+                RiskLevel::High
+            };
+            self.push_finding(
+                "COF016",
+                sev,
+                &format!(
+                    "`docker --device {}` exposes a host device directly inside the container.",
+                    sanitize_inline(&raw)
+                ),
+                val.span(),
+                Some("Avoid passing raw host devices into containers unless strictly required and isolated."),
+            );
+        }
+
+        // `--security-opt seccomp=unconfined` / `apparmor=unconfined` / `label=disable`
+        for val in parsed.values(None, Some("security-opt")) {
+            let lower = val.as_str().to_ascii_lowercase();
+            if lower.contains("unconfined") || lower == "label=disable" || lower == "label:disable"
+            {
+                self.push_finding(
+                    "COF016",
+                    RiskLevel::High,
+                    &format!(
+                        "`docker --security-opt {}` weakens or disables container kernel security confinement.",
+                        sanitize_inline(&val.as_str())
+                    ),
+                    val.span(),
+                    None,
+                );
             }
         }
 
@@ -1968,11 +2597,33 @@ impl RiskCtx<'_> {
             }
         }
 
-        // `-v`, `--volume` (clustered `-itv /:/host`, attached `-v/:/host`, `--volume=/:/host`)
-        for val in parsed.values(Some('v'), Some("volume")) {
-            let raw = val.as_str();
-            let src = raw.split(':').next().unwrap_or(&raw);
-            self.check_docker_mount_source(src, &raw, val.span());
+        // `-v`, `--volume` (only treat as bind-mount when NOT `docker compose down -v` / `docker-compose down -v`)
+        let raw_tokens: Vec<String> = args.iter().map(Word::display_value).collect();
+        let is_compose_down = (prog == "docker-compose" && raw_tokens.iter().any(|t| t == "down"))
+            || (raw_tokens.first().map(String::as_str) == Some("compose")
+                && raw_tokens.iter().skip(1).any(|t| t == "down"));
+
+        if is_compose_down {
+            let wipes_volumes = raw_tokens.iter().any(|t| {
+                t == "--volumes"
+                    || t == "-v"
+                    || (t.starts_with('-') && !t.starts_with("--") && t[1..].contains('v'))
+            });
+            if wipes_volumes {
+                self.push_finding(
+                    "COF016",
+                    RiskLevel::High,
+                    "`docker compose down -v`/`--volumes` permanently deletes named and anonymous data volumes.",
+                    span,
+                    Some("Run `docker compose down` without `-v` to preserve database and application volumes."),
+                );
+            }
+        } else {
+            for val in parsed.values(Some('v'), Some("volume")) {
+                let raw = val.as_str();
+                let src = raw.split(':').next().unwrap_or(&raw);
+                self.check_docker_mount_source(src, &raw, val.span());
+            }
         }
 
         // `--mount type=bind,src=/,dst=/host` or `--mount=type=bind,source=/var/run/docker.sock,...`
@@ -1996,11 +2647,32 @@ impl RiskCtx<'_> {
                 Some("Inspect `docker system df` and list volumes (`docker volume ls`) before pruning."),
             );
         }
+
+        // `docker volume rm` / `docker volume remove` / `docker volume prune`
+        if parsed.positionals.len() >= 2
+            && parsed.positionals[0].display_value() == "volume"
+            && matches!(
+                parsed.positionals[1].display_value().as_str(),
+                "rm" | "remove" | "prune"
+            )
+        {
+            self.push_finding(
+                "COF016",
+                RiskLevel::High,
+                "`docker volume rm`/`prune` permanently deletes persistent container data volumes.",
+                span,
+                Some(
+                    "Back up volume contents and confirm with `docker volume ls` before removing.",
+                ),
+            );
+        }
     }
 
     fn check_docker_mount_source(&mut self, src: &str, full_spec: &str, span: Span) {
         let norm = normalize_path(src);
-        let is_sock = norm.contains("docker.sock") || full_spec.contains("docker.sock");
+        let is_sock = ["docker.sock", "containerd.sock", "crio.sock", "podman.sock"]
+            .iter()
+            .any(|s| norm.contains(s) || full_spec.contains(s));
         if norm == "/" || is_sock || is_system_path(&norm) {
             let sev = if norm == "/" || is_sock {
                 RiskLevel::Critical
@@ -2082,18 +2754,70 @@ impl RiskCtx<'_> {
 
     fn check_systemctl(&mut self, args: &[Word], span: Span) {
         let parsed = NormalizedArgs::parse("systemctl", args, self.kb, None);
-        if parsed
-            .positionals
-            .first()
-            .is_some_and(|w| w.display_value() == "enable")
-        {
-            self.push_finding(
-                "COF012",
-                RiskLevel::High,
-                "`systemctl enable` configures a service unit to start automatically on system boot.",
-                span,
-                None,
-            );
+        let Some(sub) = parsed.positionals.first().map(|w| w.display_value()) else {
+            return;
+        };
+        match sub.as_str() {
+            "enable" | "link" => {
+                self.push_finding(
+                    "COF012",
+                    RiskLevel::High,
+                    &format!(
+                        "`systemctl {sub}` installs or enables a systemd unit to persist/run automatically."
+                    ),
+                    span,
+                    None,
+                );
+            }
+            "poweroff" | "reboot" | "halt" | "kexec" => {
+                self.push_finding(
+                    "COF007",
+                    RiskLevel::High,
+                    &format!("`systemctl {sub}` shuts down or reboots the host machine."),
+                    span,
+                    None,
+                );
+            }
+            "mask" | "disable" | "stop" => {
+                let targets_critical_service = parsed.positionals.iter().skip(1).any(|w| {
+                    let u = w.display_value();
+                    let name = u.strip_suffix(".service").unwrap_or(&u);
+                    matches!(
+                        name,
+                        "ssh"
+                            | "sshd"
+                            | "firewalld"
+                            | "ufw"
+                            | "iptables"
+                            | "nftables"
+                            | "apparmor"
+                            | "auditd"
+                            | "systemd-journald"
+                            | "NetworkManager"
+                            | "systemd-networkd"
+                    )
+                });
+                let sev = if targets_critical_service {
+                    RiskLevel::High
+                } else {
+                    RiskLevel::Medium
+                };
+                self.push_finding(
+                    "COF007",
+                    sev,
+                    &format!(
+                        "`systemctl {sub}` stops, disables, or masks a system service{}.",
+                        if targets_critical_service {
+                            " (critical access/security service)"
+                        } else {
+                            ""
+                        }
+                    ),
+                    span,
+                    None,
+                );
+            }
+            _ => {}
         }
     }
 
@@ -2357,8 +3081,12 @@ impl RiskCtx<'_> {
             return;
         }
 
-        // Script file execution (not `-m module`, not `--version`).
-        if !parsed.has_short('m') && !parsed.has_flag(Some('V'), Some("version")) {
+        // Script file execution (not `-m module`, not `--version`/`--help`).
+        if !parsed.has_short('m')
+            && !parsed.has_flag(Some('V'), Some("version"))
+            && !parsed.has_flag(Some('v'), Some("version"))
+            && !parsed.has_flag(Some('h'), Some("help"))
+        {
             if let Some(script_word) = parsed.positionals.first() {
                 let val = script_word.display_value();
                 let norm = normalize_path(&val);
@@ -2378,6 +3106,17 @@ impl RiskCtx<'_> {
                         ),
                         span,
                         Some("Inspect the downloaded script before executing it."),
+                    );
+                } else if val != "-" {
+                    self.push_finding(
+                        "COF020",
+                        RiskLevel::Unknown,
+                        &format!(
+                            "`{prog}` executes script file `{}` whose contents were not inspected statically.",
+                            sanitize_inline(&val)
+                        ),
+                        script_word.span,
+                        Some("Read the script contents before running it."),
                     );
                 }
             }

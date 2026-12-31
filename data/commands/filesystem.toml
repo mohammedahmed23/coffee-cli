@@ -582,6 +582,16 @@ long = "strip-components"
 takes_value = true
 value_name = "NUM"
 description = "Strips NUM leading path components when extracting."
+[[commands.flags]]
+long = "checkpoint-action"
+takes_value = true
+value_name = "ACTION"
+description = "Executes an action (including arbitrary shell commands via exec=) at archive checkpoints (GNU tar)."
+[[commands.flags]]
+long = "to-command"
+takes_value = true
+value_name = "COMMAND"
+description = "Pipes extracted file contents to an external command (GNU tar)."
 
 [[commands]]
 name = "unzip"
@@ -641,6 +651,11 @@ description = "Suppresses most error messages."
 long = "reference"
 takes_value = true
 value_name = "RFILE"
+description = "Copies owner and group from a reference file (GNU chown)."
+[[commands.flags]]
+long = "reference"
+takes_value = true
+value_name = "RFILE"
 description = "Copies permissions from a reference file (GNU chmod)."
 
 [[commands]]
@@ -666,6 +681,11 @@ description = "Affects symbolic links themselves rather than the targets they po
 short = "f"
 long = "silent"
 description = "Suppresses most error messages."
+[[commands.flags]]
+long = "reference"
+takes_value = true
+value_name = "RFILE"
+description = "Copies owner and group from a reference file (GNU chown)."
 
 [[commands]]
 name = "ln"

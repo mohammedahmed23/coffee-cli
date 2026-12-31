@@ -174,11 +174,11 @@ id = "COF015"
 title = "Destructive Git operation"
 category = "destructive_vcs"
 default_severity = "HIGH"
-description = "Detects Git commands that discard uncommitted work or rewrite/overwrite history (`git reset --hard`, `git push --force`, `git clean -fd`, `git checkout -- .`, `git branch -D`)."
+description = "Detects Git commands that discard uncommitted work or rewrite/overwrite history (`git reset --hard`, `git push --force`, `git clean -fd`, `git checkout -- .`, `git restore .`, `git switch --discard-changes`, `git stash clear`, `git branch -D`)."
 rationale = "These Git operations can permanently delete uncommitted local edits, untracked files, or commits pushed by collaborators."
 consequences = "Permanent loss of uncommitted code, ignored local files (with `clean -x`), or overwritten shared remote branch history."
 safer_alternative = "Check `git status` first, use `git stash` to preserve changes, `git clean -n` for a dry run, or `git push --force-with-lease` instead of `--force`."
-examples = ["git reset --hard HEAD~1", "git push --force origin main", "git clean -fdx"]
+examples = ["git reset --hard HEAD~1", "git restore .", "git push --force origin main", "git clean -fdx"]
 limitations = "Does not inspect your local Git repository state or branch protection rules."
 
 [[rules]]

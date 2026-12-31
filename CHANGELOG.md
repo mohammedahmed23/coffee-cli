@@ -4,6 +4,13 @@ All notable changes to Coffee will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security & Risk Parity
+- **Modern Git destructive-command parity (`COF015`, thanks to Yash Parmar for reporting `git restore .`):** Flagged `git restore .` (and `--worktree`/`-SW`/`:/*`) at `HIGH` matching `git checkout -- .`, `git restore <file>` at `MEDIUM` (while keeping `git restore --staged` at `LOW`), `git switch -f`/`--force`/`--discard-changes`, `git stash clear`/`drop`, `git branch -df`/`--delete --force`, `git push --mirror`/`--delete`/`:branch`, `git checkout -B`, `git reflog expire`/`delete`, and `git gc --prune=now`, plus curated `git restore`/`reflog`/`gc` metadata in `data/commands/development.toml`.
+- **Sensitive file read & raw-device/overwrite parity:** Added `base64`/`diff`/`xxd`/`strings`/`od`/`hexdump` and `dd if=` to sensitive-file checks (`COF009`); flagged `tee`/`cp`/`mv`/`truncate` targeting raw block devices (`COF006` `CRITICAL`) or system/startup paths (`COF007`/`COF011`), `mv` moving broad/system source paths away (`COF001`/`COF007`), and `chmod`/`chown --reference=...` targeting broad or system directories (`COF008`).
+- **Container, archive, script, service, process, & package parity:** Flagged `docker compose down -v`/`--volumes`, `docker volume rm`/`prune`, `docker run --device`, `--ipc=host`/`--uts=host`/`--userns=host`, `--security-opt ...unconfined`, and `containerd.sock`/`crio.sock`/`podman.sock` mounts (`COF016`); rated uninspected `python`/`python3`/`node`/`perl`/`ruby`/`php` script files as `UNKNOWN` (`COF020`, matching `bash file.sh`); flagged `tar --checkpoint-action=exec=` / `--to-command` and `tar -x -C /` / `unzip -d /`; flagged `kill -9 -1` / `kill -9 1` / `pkill -u root`, `systemctl link`/`mask`/`poweroff`/`reboot`, remote `pip`/`npm` URL installs, `npm publish`/`cargo publish`, `apt --allow-remove-essential`, and `pacman -Rdd`.
+
 ## [0.2.0] - 2026-12-29
 
 ### Security
