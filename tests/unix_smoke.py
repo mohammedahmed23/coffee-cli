@@ -230,7 +230,7 @@ def verify_release_labels():
                    GITHUB_REF_NAME="main", GITHUB_OUTPUT="output")
         result = subprocess.run(["bash", "-c", step], env=env, timeout=5, check=False)
         assert (result.returncode == 0) == valid
-    assert Path("output").read_text() == "tag=v1.2.3\n"
+    assert Path("output").read_text() == "tag=v1.2.3\nversion=1.2.3\n"
 
 
 def verify_transport():
