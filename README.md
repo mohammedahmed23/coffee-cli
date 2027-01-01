@@ -41,7 +41,19 @@ Every day, developers, students, and engineers copy shell commands from AI chats
 
 ## Installation
 
-> **Status:** Coffee is installable from source via Cargo, and ships prebuilt macOS/Linux release tarballs (statically linked `musl` on Linux) plus Debian/Ubuntu/WSL `.deb` packages and a signed GitHub Pages APT repository. Packages are not yet published to crates.io or Homebrew core (a tap template is ready at [packaging/homebrew/coffee.rb](packaging/homebrew/coffee.rb)).
+> **Status:** Coffee is available via **Homebrew** (`mohammedahmed23/tap`), a **signed Debian/Ubuntu/WSL APT repository** (`apt`/`nala`, static `musl` `.deb` packages), **prebuilt macOS/Linux GitHub Release tarballs**, and **Cargo from source**. Packages are not yet published to crates.io or Homebrew core.
+
+### macOS & Linux (Homebrew — 1 Command)
+
+```bash
+brew install mohammedahmed23/tap/coffee
+```
+
+Update anytime with:
+
+```bash
+brew upgrade coffee
+```
 
 ### Debian / Ubuntu / WSL (`apt` or `nala`)
 
