@@ -1,0 +1,152 @@
+name: Publish APT Repository
+
+# Publishes a GPG-signed Debian/Ubuntu APT repository to GitHub Pages whenever
+# a GitHub Release is published (or when triggered manually).
+#
+# Required repository setup before first run:
+#   1. Enable GitHub Pages (Settings -> Pages -> Source: GitHub Actions).
+#   2. Add Actions secret `APT_GPG_PRIVATE_KEY` (ASCII-armored GPG private key).
+#   3. Optional: add Actions secret `APT_GPG_PASSPHRASE` if the key has a passphrase.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      include_prereleases:
+        description: 'Include pre-releases when collecting .deb packages'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-apt-repo:
+    name: Build Signed APT Repository
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install apt-utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends apt-utils gnupg xz-utils
+
+      - name: Download .deb assets from published GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          INCLUDE_PRERELEASES: ${{ inputs.include_prereleases || false }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/deb
+          list_args=(--repo "$REPO" --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+          if [[ "$INCLUDE_PRERELEASES" != "true" ]]; then
+            list_args+=(--exclude-pre-releases)
+          fi
+
+          mapfile -t tags < <(gh release list "${list_args[@]}")
+          if [[ ${#tags[@]} -eq 0 ]]; then
+            echo "error: no published GitHub releases found for ${REPO}" >&2
+            exit 1
+          fi
+
+          for tag in "${tags[@]}"; do
+            echo "Checking release ${tag} for .deb assets..."
+            gh release download "$tag" --repo "$REPO" --pattern '*.deb' --dir dist/deb --clobber || true
+          done
+
+          shopt -s nullglob
+          debs=(dist/deb/*.deb)
+          shopt -u nullglob
+          if [[ ${#debs[@]} -eq 0 ]]; then
+            echo "error: no .deb assets found in published GitHub releases" >&2
+            echo "Ensure a release built with the updated release.yml (.deb artifacts) is published." >&2
+            exit 1
+          fi
+          ls -lh dist/deb/*.deb
+
+      - name: Build and GPG-sign APT repository
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APT_GPG_PRIVATE_KEY" ]]; then
+            echo "error: repository secret APT_GPG_PRIVATE_KEY is not configured." >&2
+            echo "Generate a dedicated APT signing GPG key and store its armored private key in Settings -> Secrets -> Actions -> APT_GPG_PRIVATE_KEY." >&2
+            exit 1
+          fi
+
+          WORK_DIR="$(mktemp -d)"
+          GNUPG_DIR="${WORK_DIR}/gnupg"
+          PASS_FILE="${WORK_DIR}/passphrase"
+          trap 'rm -rf "$WORK_DIR"' EXIT
+
+          mkdir -p "$GNUPG_DIR"
+          chmod 0700 "$GNUPG_DIR"
+
+          import_args=(--homedir "$GNUPG_DIR" --batch --pinentry-mode loopback)
+          if [[ -n "$APT_GPG_PASSPHRASE" ]]; then
+            umask 077
+            printf '%s' "$APT_GPG_PASSPHRASE" > "$PASS_FILE"
+            import_args+=(--passphrase-file "$PASS_FILE")
+          fi
+
+          printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg "${import_args[@]}" --import
+          GPG_FPR="$(gpg --homedir "$GNUPG_DIR" --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10; exit}')"
+          if [[ -z "$GPG_FPR" ]]; then
+            echo "error: failed to read secret key fingerprint from APT_GPG_PRIVATE_KEY" >&2
+            exit 1
+          fi
+
+          build_args=(
+            --deb-dir dist/deb
+            --repo-dir _site
+            --gpg-key-id "$GPG_FPR"
+            --gpg-homedir "$GNUPG_DIR"
+            --repo-url "https://${REPO_OWNER}.github.io/${REPO_NAME}"
+          )
+
+          if [[ -n "$APT_GPG_PASSPHRASE" ]]; then
+            build_args+=(--gpg-passphrase-file "$PASS_FILE")
+          fi
+
+          bash packaging/apt/build-repo.sh "${build_args[@]}"
+
+          # Verify generated GPG signature against the exported archive keyring.
+          gpgv --keyring "$(pwd)/_site/coffee-archive-keyring.gpg" \
+            _site/dists/stable/Release.gpg \
+            _site/dists/stable/Release
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy APT Repository to GitHub Pages
+    needs: build-apt-repo
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

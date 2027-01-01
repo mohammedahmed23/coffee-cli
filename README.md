@@ -70,7 +70,7 @@ Adds pure-Rust TLS HTTP support (`ureq` + `rustls`, no OpenSSL dependency) for o
 cargo install --locked --path . --features ai
 ```
 
-See [docs/installation.md](docs/installation.md) for prebuilt binary SHA-256 verification and Homebrew tap instructions.
+See [docs/installation.md](docs/installation.md) for Debian/Ubuntu/WSL (`apt`/`nala`) packages & signed APT repository setup, prebuilt binary SHA-256 verification, and Homebrew tap instructions.
 
 ---
 

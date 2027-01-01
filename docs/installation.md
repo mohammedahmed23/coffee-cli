@@ -2,7 +2,7 @@
 
 Coffee supports **macOS** (Apple Silicon `aarch64-apple-darwin` and Intel `x86_64-apple-darwin`) and **Linux** (`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`).
 
-> **Distribution status:** Coffee is currently source-ready. Release automation and a Homebrew formula template are provided in this repository for release maintainers; packages are not yet published to crates.io or Homebrew core.
+> **Distribution status:** Coffee is source-ready today via Cargo and local Debian/APT packaging (`packaging/apt/`). GitHub Release automation (`.tar.gz` + `.deb`), a signed GitHub Pages APT repository workflow (`.github/workflows/apt-repo.yml`), and a Homebrew formula template are provided in this repository; packages are not yet published to crates.io or Homebrew core.
 
 ## 1. Install from Local Source via Cargo (Recommended Today)
 
@@ -35,7 +35,83 @@ cargo build --release
 
 You can copy `./target/release/coffee` to any directory in your `PATH`, such as `/usr/local/bin/coffee` or `~/.local/bin/coffee`.
 
-## 2. Prebuilt Release Binaries (Once Published)
+## 2. Debian, Ubuntu & WSL (`apt` / `nala`)
+
+Coffee provides two co-installable Debian packages for `amd64` and `arm64`:
+
+- **`coffee`** — Default 100% offline build (`/usr/bin/coffee`, zero HTTP dependencies).
+- **`coffee-ai`** — Optional AI build (`/usr/bin/coffee-ai`, compiled with `--features ai`; AI remains disabled by default until you run `coffee-ai ai enable`).
+
+### Option A: Official GitHub Pages APT Repository (Once Published)
+
+After a release with `.deb` artifacts is published and `.github/workflows/apt-repo.yml` deploys the signed APT repository to GitHub Pages:
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://mohammedahmed23.github.io/coffee-cli/coffee-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/coffee-archive-keyring.gpg >/dev/null
+sudo chmod 0644 /etc/apt/keyrings/coffee-archive-keyring.gpg
+
+sudo tee /etc/apt/sources.list.d/coffee.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://mohammedahmed23.github.io/coffee-cli
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/coffee-archive-keyring.gpg
+EOF
+
+# Install with nala (or apt)
+sudo nala update
+sudo nala install coffee       # 100% offline build (/usr/bin/coffee)
+sudo nala install coffee-ai    # optional AI build (/usr/bin/coffee-ai)
+```
+
+To update later with `nala`:
+
+```bash
+sudo nala update && sudo nala upgrade
+# Or refresh and update Coffee directly:
+sudo nala install --update coffee coffee-ai
+```
+
+> **Maintainer setup (one-time):** In GitHub repository settings, enable **Pages -> Source: GitHub Actions**, generate a dedicated GPG signing key, and add its ASCII-armored private key as Actions secret `APT_GPG_PRIVATE_KEY` (plus optional `APT_GPG_PASSPHRASE`). Publishing a release containing `.deb` assets automatically builds and deploys the signed APT repo.
+
+### Option B: Local Signed APT Repository on Linux / WSL (Works Today)
+
+To build `.deb` packages locally from a git checkout and manage upgrades with `nala`/`apt`:
+
+```bash
+# 1. One-time directory setup (writable by your user, readable by APT's _apt user)
+sudo install -d -m 0755 -o "$USER" -g "$(id -gn)" /var/lib/coffee-apt
+
+# 2. Build both coffee + coffee-ai .deb packages and sign the local APT repo
+bash packaging/apt/update-local-apt.sh
+
+# 3. Trust the local signing key and register the local APT source (one-time)
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo install -m 0644 /var/lib/coffee-apt/coffee-archive-keyring.gpg /etc/apt/keyrings/coffee-local.gpg
+sudo tee /etc/apt/sources.list.d/coffee-local.sources >/dev/null <<'EOF'
+Types: deb
+URIs: file:/var/lib/coffee-apt
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/coffee-local.gpg
+EOF
+
+# 4. Install and update via nala
+sudo nala install --update coffee coffee-ai
+```
+
+Whenever you pull new commits in your checkout, rebuild the local APT repo and upgrade via `nala`:
+
+```bash
+bash packaging/apt/update-local-apt.sh
+sudo nala update && sudo nala upgrade
+```
+
+> **Note:** If you previously installed Coffee with Cargo (`~/.cargo/bin/coffee`), run `cargo uninstall coffee` so `/home/<user>/.cargo/bin/coffee` does not shadow `/usr/bin/coffee` in your `PATH`.
+
+## 3. Prebuilt Release Binaries (Once Published)
 
 When a version tag (`vX.Y.Z`) is built via `.github/workflows/release.yml`, release archives and `SHA256SUMS.txt` are staged in a draft for manual publication:
 
@@ -63,7 +139,7 @@ When a version tag (`vX.Y.Z`) is built via `.github/workflows/release.yml`, rele
    install -m 0755 "${archive%.tar.gz}/coffee" /usr/local/bin/coffee
    ```
 
-## 3. Homebrew Tap Template (macOS & Linux)
+## 4. Homebrew Tap Template (macOS & Linux)
 
 A placeholder Homebrew formula template is located at [packaging/homebrew/coffee.rb](../packaging/homebrew/coffee.rb). Once a GitHub release tarball and checksums are published:
 

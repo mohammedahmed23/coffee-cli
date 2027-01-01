@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2027-01-01
+
+### Packaging & Distribution
+- **Debian (`.deb`) packages & signed APT repository (`packaging/apt/`, `.github/workflows/release.yml`, `.github/workflows/apt-repo.yml`):** Added co-installable `.deb` packaging for both `coffee` (`/usr/bin/coffee`, default offline build) and `coffee-ai` (`/usr/bin/coffee-ai`, `--features ai` build) on `amd64` and `arm64`, automated `.deb` builds/checksums/SLSA provenance in `release.yml`, a GitHub Pages signed APT publishing workflow (`apt-repo.yml`), and a local Linux/WSL helper script (`packaging/apt/update-local-apt.sh`) for managing updates via `apt` / `nala`.
+
 ### Security & Risk Parity
 - **Modern Git destructive-command parity (`COF015`, thanks to Yash Parmar for reporting `git restore .`):** Flagged `git restore .` (and `--worktree`/`-SW`/`:/*`) at `HIGH` matching `git checkout -- .`, `git restore <file>` at `MEDIUM` (while keeping `git restore --staged` at `LOW`), `git switch -f`/`--force`/`--discard-changes`, `git stash clear`/`drop`, `git branch -df`/`--delete --force`, `git push --mirror`/`--delete`/`:branch`, `git checkout -B`, `git reflog expire`/`delete`, and `git gc --prune=now`, plus curated `git restore`/`reflog`/`gc` metadata in `data/commands/development.toml`.
 - **Sensitive file read & raw-device/overwrite parity:** Added `base64`/`diff`/`xxd`/`strings`/`od`/`hexdump` and `dd if=` to sensitive-file checks (`COF009`); flagged `tee`/`cp`/`mv`/`truncate` targeting raw block devices (`COF006` `CRITICAL`) or system/startup paths (`COF007`/`COF011`), `mv` moving broad/system source paths away (`COF001`/`COF007`), and `chmod`/`chown --reference=...` targeting broad or system directories (`COF008`).

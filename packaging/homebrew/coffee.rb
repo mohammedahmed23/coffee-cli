@@ -2,7 +2,7 @@
 #
 # NOTE: This is a template for a Homebrew tap (e.g., `homebrew-tap/Formula/coffee.rb`).
 # Coffee is not yet published to Homebrew core. Before publishing a release tap:
-#   1. Tag a release (e.g., `v0.2.0`) and run `.github/workflows/release.yml`.
+#   1. Tag a release (e.g., `v0.2.1`) and run `.github/workflows/release.yml`.
 #   2. Replace every `REPLACE_WITH_*` placeholder below with the actual version
 #      and SHA-256 values from `SHA256SUMS.txt`.
 
@@ -10,7 +10,7 @@ class Coffee < Formula
   desc "Understand terminal commands before you execute them"
   homepage "https://github.com/mohammedahmed23/coffee-cli"
   license "MIT"
-  version "0.2.0" # REPLACE_WITH_RELEASE_VERSION
+  version "0.2.1" # REPLACE_WITH_RELEASE_VERSION
 
   on_macos do
     on_arm do

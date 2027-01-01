@@ -28,12 +28,16 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            deb_arch: amd64
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
           - os: macos-15-intel
             target: aarch64-apple-darwin
+            deb_arch: ""
           - os: macos-15-intel
             target: x86_64-apple-darwin
+            deb_arch: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -55,9 +59,14 @@ jobs:
           fi
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Build release binary
+      - name: Build release binary (default offline)
         run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Build release binary (optional AI, Linux .deb)
+        if: matrix.deb_arch != ''
+        run: cargo build --release --locked --features ai --target ${{ matrix.target }} --target-dir target-ai
 
       - name: Package tarball and checksum
         shell: bash
@@ -76,12 +85,38 @@ jobs:
             (cd dist && shasum -a 256 "${ARCHIVE}" > "${ARCHIVE}.sha256")
           fi
 
+      - name: Package Debian (.deb) packages and checksums
+        if: matrix.deb_arch != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          ARCH="${{ matrix.deb_arch }}"
+          DEB_OFFLINE="$(bash packaging/apt/build-deb.sh \
+            --binary "target/${{ matrix.target }}/release/coffee" \
+            --package coffee \
+            --version "${VERSION}" \
+            --arch "${ARCH}" \
+            --output-dir dist)"
+          DEB_AI="$(bash packaging/apt/build-deb.sh \
+            --binary "target-ai/${{ matrix.target }}/release/coffee" \
+            --package coffee-ai \
+            --version "${VERSION}" \
+            --arch "${ARCH}" \
+            --output-dir dist)"
+          (
+            cd dist
+            sha256sum "$(basename "$DEB_OFFLINE")" > "$(basename "$DEB_OFFLINE").sha256"
+            sha256sum "$(basename "$DEB_AI")" > "$(basename "$DEB_AI").sha256"
+          )
+
       - name: Upload target artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coffee-${{ matrix.target }}
           path: |
             dist/*.tar.gz
+            dist/*.deb
             dist/*.sha256
 
   publish-draft-release:
@@ -109,7 +144,9 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: artifacts/*.tar.gz
+          subject-path: |
+            artifacts/*.tar.gz
+            artifacts/*.deb
 
       - name: Create draft release on explicit tag push
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -119,4 +156,5 @@ jobs:
           generate_release_notes: true
           files: |
             artifacts/*.tar.gz
+            artifacts/*.deb
             artifacts/SHA256SUMS.txt
