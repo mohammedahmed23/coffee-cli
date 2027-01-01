@@ -27,10 +27,10 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
+            target: x86_64-unknown-linux-musl
             deb_arch: amd64
           - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
+            target: aarch64-unknown-linux-musl
             deb_arch: arm64
           - os: macos-15-intel
             target: aarch64-apple-darwin
@@ -61,12 +61,38 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
+      - name: Install musl-tools for static Linux builds
+        if: matrix.deb_arch != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
       - name: Build release binary (default offline)
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Build release binary (optional AI, Linux .deb)
         if: matrix.deb_arch != ''
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
         run: cargo build --release --locked --features ai --target ${{ matrix.target }} --target-dir target-ai
+
+      - name: Verify Linux binaries are statically linked
+        if: matrix.deb_arch != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          for bin in "target/${{ matrix.target }}/release/coffee" "target-ai/${{ matrix.target }}/release/coffee"; do
+            file "$bin"
+            if readelf -d "$bin" | grep -q '(NEEDED)'; then
+              echo "error: expected static musl binary with no NEEDED shared libraries: $bin" >&2
+              readelf -d "$bin" >&2
+              exit 1
+            fi
+          done
 
       - name: Package tarball and checksum
         shell: bash

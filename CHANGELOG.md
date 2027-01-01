@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.2] - 2027-01-01
+
+### Packaging & Portability
+- **Static `musl` Linux release binaries & `.deb` packages:** Switched Linux `amd64` (`x86_64-unknown-linux-musl`) and `arm64` (`aarch64-unknown-linux-musl`) release builds and `.deb` packages (`coffee` and `coffee-ai`) to statically linked `musl` binaries with zero glibc runtime dependencies, ensuring compatibility across Ubuntu 20.04/22.04/24.04+, Debian 11/12/13+, WSL, Alpine, and other Linux distributions.
+- **Automatic static dependency detection in `packaging/apt/build-deb.sh`:** Omits `Depends: libc6, libgcc-s1` when packaging statically linked binaries, and `packaging/apt/update-local-apt.sh` automatically uses static `musl` when `musl-gcc` and the `*-unknown-linux-musl` Rust target are installed.
+- **Documentation:** Updated `README.md` and `docs/installation.md` with Debian/Ubuntu/WSL `apt`/`nala` installation and update instructions.
+
 ## [0.2.1] - 2027-01-01
 
 ### Packaging & Distribution

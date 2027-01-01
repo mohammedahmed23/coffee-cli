@@ -1,6 +1,6 @@
 # Installing Coffee
 
-Coffee supports **macOS** (Apple Silicon `aarch64-apple-darwin` and Intel `x86_64-apple-darwin`) and **Linux** (`x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`).
+Coffee supports **macOS** (Apple Silicon `aarch64-apple-darwin` and Intel `x86_64-apple-darwin`) and **Linux** (statically linked `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, compatible across Ubuntu, Debian, WSL, Alpine, Fedora, Arch, and older/newer glibc versions).
 
 > **Distribution status:** Coffee is source-ready today via Cargo and local Debian/APT packaging (`packaging/apt/`). GitHub Release automation (`.tar.gz` + `.deb`), a signed GitHub Pages APT repository workflow (`.github/workflows/apt-repo.yml`), and a Homebrew formula template are provided in this repository; packages are not yet published to crates.io or Homebrew core.
 
@@ -37,7 +37,7 @@ You can copy `./target/release/coffee` to any directory in your `PATH`, such as 
 
 ## 2. Debian, Ubuntu & WSL (`apt` / `nala`)
 
-Coffee provides two co-installable Debian packages for `amd64` and `arm64`:
+Coffee provides two co-installable, statically linked (`musl`) Debian packages for `amd64` and `arm64` (compatible with Ubuntu 20.04/22.04/24.04+, Debian 11/12/13+, WSL, Mint, Pop!_OS, and Kali with zero glibc version lock-in):
 
 - **`coffee`** — Default 100% offline build (`/usr/bin/coffee`, zero HTTP dependencies).
 - **`coffee-ai`** — Optional AI build (`/usr/bin/coffee-ai`, compiled with `--features ai`; AI remains disabled by default until you run `coffee-ai ai enable`).
@@ -118,8 +118,8 @@ When a version tag (`vX.Y.Z`) is built via `.github/workflows/release.yml`, rele
 1. Download the archive matching your OS and architecture:
    - macOS Apple Silicon: `coffee-vX.Y.Z-aarch64-apple-darwin.tar.gz`
    - macOS Intel: `coffee-vX.Y.Z-x86_64-apple-darwin.tar.gz`
-   - Linux x86_64: `coffee-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz`
-   - Linux ARM64: `coffee-vX.Y.Z-aarch64-unknown-linux-gnu.tar.gz`
+   - Linux x86_64 (static musl): `coffee-vX.Y.Z-x86_64-unknown-linux-musl.tar.gz`
+   - Linux ARM64 (static musl): `coffee-vX.Y.Z-aarch64-unknown-linux-musl.tar.gz`
 2. Verify both the SLSA build provenance attestation and SHA-256 checksum before extracting:
    ```bash
    archive=coffee-vX.Y.Z-aarch64-apple-darwin.tar.gz  # Set to the downloaded filename

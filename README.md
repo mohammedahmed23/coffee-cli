@@ -41,7 +41,41 @@ Every day, developers, students, and engineers copy shell commands from AI chats
 
 ## Installation
 
-> **Status:** Coffee is installable from source today via Cargo. Prebuilt release tarballs and the Homebrew tap template ([packaging/homebrew/coffee.rb](packaging/homebrew/coffee.rb)) are ready for tagged GitHub releases and are not yet published to crates.io or Homebrew core.
+> **Status:** Coffee is installable from source via Cargo, and ships prebuilt macOS/Linux release tarballs (statically linked `musl` on Linux) plus Debian/Ubuntu/WSL `.deb` packages and a signed GitHub Pages APT repository. Packages are not yet published to crates.io or Homebrew core (a tap template is ready at [packaging/homebrew/coffee.rb](packaging/homebrew/coffee.rb)).
+
+### Debian / Ubuntu / WSL (`apt` or `nala`)
+
+Coffee provides two co-installable static Linux packages (`amd64` & `arm64`, compatible with Ubuntu 20.04/22.04/24.04+, Debian 11/12/13+, WSL, Mint, Pop!_OS, and Kali):
+
+- **`coffee`** — Default 100% offline build (`/usr/bin/coffee`, zero HTTP dependencies)
+- **`coffee-ai`** — Optional AI build (`/usr/bin/coffee-ai`, compiled with `--features ai`, disabled by default)
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://mohammedahmed23.github.io/coffee-cli/coffee-archive-keyring.gpg \
+  | sudo tee /etc/apt/keyrings/coffee-archive-keyring.gpg >/dev/null
+sudo chmod 0644 /etc/apt/keyrings/coffee-archive-keyring.gpg
+
+sudo tee /etc/apt/sources.list.d/coffee.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://mohammedahmed23.github.io/coffee-cli
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/coffee-archive-keyring.gpg
+EOF
+
+sudo nala update && sudo nala install coffee       # or `sudo apt update && sudo apt install coffee`
+# Optional AI build alongside offline coffee:
+sudo nala install coffee-ai
+```
+
+Update anytime with:
+
+```bash
+sudo nala update && sudo nala upgrade
+# Or refresh and update Coffee directly:
+sudo nala install --update coffee coffee-ai
+```
 
 ### Install from Source with Cargo (macOS & Linux)
 
@@ -53,6 +87,12 @@ cd coffee-cli
 
 # Recommended: 100% offline build (zero HTTP dependencies, ~1.5 MB release binary)
 cargo install --locked --path .
+```
+
+To update an existing Cargo install:
+
+```bash
+git pull && cargo install --locked --path . --force
 ```
 
 Or compile a standalone release binary without installing:
@@ -70,7 +110,7 @@ Adds pure-Rust TLS HTTP support (`ureq` + `rustls`, no OpenSSL dependency) for o
 cargo install --locked --path . --features ai
 ```
 
-See [docs/installation.md](docs/installation.md) for Debian/Ubuntu/WSL (`apt`/`nala`) packages & signed APT repository setup, prebuilt binary SHA-256 verification, and Homebrew tap instructions.
+See [docs/installation.md](docs/installation.md) for local Linux/WSL APT repo instructions, prebuilt binary SHA-256 & SLSA attestation verification, and Homebrew tap setup.
 
 ---
 

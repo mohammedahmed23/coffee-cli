@@ -151,13 +151,38 @@ fi
 DEB_STAGE="$(mktemp -d)"
 trap 'rm -rf "$DEB_STAGE"' EXIT
 
-echo "Building Coffee ${VERSION} (${ARCH}) into local APT repo ${APT_REPO_DIR}..."
+MUSL_TARGET=""
+if [[ "$ARCH" == "amd64" ]]; then
+  MUSL_TARGET="x86_64-unknown-linux-musl"
+elif [[ "$ARCH" == "arm64" ]]; then
+  MUSL_TARGET="aarch64-unknown-linux-musl"
+fi
+
+USE_MUSL=0
+if [[ -n "$MUSL_TARGET" ]] \
+  && command -v musl-gcc >/dev/null 2>&1 \
+  && command -v rustup >/dev/null 2>&1 \
+  && rustup target list --installed 2>/dev/null | grep -qx "$MUSL_TARGET"; then
+  USE_MUSL=1
+fi
+
+if [[ "$USE_MUSL" == "1" ]]; then
+  echo "Building Coffee ${VERSION} (${ARCH}, static ${MUSL_TARGET}) into local APT repo ${APT_REPO_DIR}..."
+else
+  echo "Building Coffee ${VERSION} (${ARCH}) into local APT repo ${APT_REPO_DIR}..."
+fi
 
 if [[ "$VARIANT" == "offline" || "$VARIANT" == "both" ]]; then
   echo "==> Compiling default offline build (coffee)..."
-  CARGO_TARGET_DIR="${TARGET_DIR}/offline" cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release --locked
+  if [[ "$USE_MUSL" == "1" ]]; then
+    CARGO_TARGET_DIR="${TARGET_DIR}/offline" cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release --locked --target "$MUSL_TARGET"
+    OFFLINE_BIN="${TARGET_DIR}/offline/${MUSL_TARGET}/release/coffee"
+  else
+    CARGO_TARGET_DIR="${TARGET_DIR}/offline" cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release --locked
+    OFFLINE_BIN="${TARGET_DIR}/offline/release/coffee"
+  fi
   bash "${SCRIPT_DIR}/build-deb.sh" \
-    --binary "${TARGET_DIR}/offline/release/coffee" \
+    --binary "$OFFLINE_BIN" \
     --package coffee \
     --version "$VERSION" \
     --arch "$ARCH" \
@@ -166,9 +191,18 @@ fi
 
 if [[ "$VARIANT" == "ai" || "$VARIANT" == "both" ]]; then
   echo "==> Compiling optional AI build (coffee-ai)..."
-  CARGO_TARGET_DIR="${TARGET_DIR}/ai" cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release --locked --features ai
+  if [[ "$USE_MUSL" == "1" ]]; then
+    CARGO_TARGET_DIR="${TARGET_DIR}/ai" \
+      CC_x86_64_unknown_linux_musl=musl-gcc \
+      CC_aarch64_unknown_linux_musl=musl-gcc \
+      cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release --locked --features ai --target "$MUSL_TARGET"
+    AI_BIN="${TARGET_DIR}/ai/${MUSL_TARGET}/release/coffee"
+  else
+    CARGO_TARGET_DIR="${TARGET_DIR}/ai" cargo build --manifest-path "${REPO_ROOT}/Cargo.toml" --release --locked --features ai
+    AI_BIN="${TARGET_DIR}/ai/release/coffee"
+  fi
   bash "${SCRIPT_DIR}/build-deb.sh" \
-    --binary "${TARGET_DIR}/ai/release/coffee" \
+    --binary "$AI_BIN" \
     --package coffee-ai \
     --version "$VERSION" \
     --arch "$ARCH" \

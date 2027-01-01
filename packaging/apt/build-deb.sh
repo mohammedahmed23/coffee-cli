@@ -141,6 +141,15 @@ fi
 
 INSTALLED_SIZE="$(du -sk "${PKG_ROOT}/usr" | awk '{print $1}')"
 
+DEPENDS_LINE=""
+if command -v readelf >/dev/null 2>&1; then
+  if readelf -d "$BINARY" 2>/dev/null | grep -q '(NEEDED)'; then
+    DEPENDS_LINE="Depends: libc6, libgcc-s1"
+  fi
+else
+  DEPENDS_LINE="Depends: libc6, libgcc-s1"
+fi
+
 {
   echo "Package: ${PACKAGE}"
   echo "Version: ${VERSION}"
@@ -150,7 +159,9 @@ INSTALLED_SIZE="$(du -sk "${PKG_ROOT}/usr" | awk '{print $1}')"
   echo "Priority: optional"
   echo "Homepage: https://github.com/mohammedahmed23/coffee-cli"
   echo "Installed-Size: ${INSTALLED_SIZE}"
-  echo "Depends: libc6, libgcc-s1"
+  if [[ -n "$DEPENDS_LINE" ]]; then
+    echo "${DEPENDS_LINE}"
+  fi
   if [[ -n "$RECOMMENDS_LINE" ]]; then
     echo "${RECOMMENDS_LINE}"
   fi
